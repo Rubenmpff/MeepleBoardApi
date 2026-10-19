@@ -128,6 +128,33 @@ namespace MeepleBoard.Services.Implementations
             return dto;
         }
 
+        public async Task<MatchShareCardDto?> GetShareCardAsync(Guid id, Guid viewerId, bool includeOrdinal,
+            CancellationToken cancellationToken = default)
+        {
+            var match = await _matchRepository.GetByIdAsync(id, cancellationToken);
+            if (match == null) return null;
+            RequireParticipant(match, viewerId);
+            int? ordinal = null;
+            if (includeOrdinal)
+            {
+                // This repository query is the complete, uncached personal history, not a page or current count.
+                var history = await _matchRepository.GetMatchHistoryByGameForUserAsync(match.GameId, viewerId, cancellationToken);
+                var ordered = history.OrderBy(m => m.MatchDate).ThenBy(m => m.CreatedAt)
+                    .ThenBy(m => m.Id.ToString("D"), StringComparer.Ordinal).ToList();
+                var index = ordered.FindIndex(m => m.Id == id);
+                if (index < 0) throw new KeyNotFoundException("Partida indisponível no teu histórico.");
+                match = ordered[index]; // same read as the ordinal, including any date correction
+                RequireParticipant(match, viewerId);
+                ordinal = index + 1;
+            }
+            var own = match.MatchPlayers.Single(p => p.UserId == viewerId);
+            var outcome = match.Result != null && match.GameMode is "SOLO" or "COOPERATIVE" or "COMPETITIVE"
+                ? own.Outcome : null;
+            return new(match.Game!.Name, match.MatchDate, match.GameMode,
+                outcome is "Win" or "Loss" or "Draw" ? outcome : "Undefined", own.Score,
+                match.DurationInMinutes, match.DurationMethod?.ToString(), ordinal);
+        }
+
         public async Task<IEnumerable<MatchDto>> GetByUserIdAsync(
             Guid userId, CancellationToken cancellationToken = default)
         {

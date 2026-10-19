@@ -23,6 +23,8 @@ public static class DisposableFixture {
     // Keep: people for a manual validation (the iPhone), never swept; removed only by DELETE /fixture.
     public sealed record PeopleRequest(string Label, List<PersonSpec> People, List<List<string>>? Friends = null, List<List<string>>? Pending = null, bool Keep = false);
     public sealed record LegacyMatch(string Game, List<Guid> Players, Guid? Creator, double? Rating, string? Tags);
+    public sealed record ShareCardPeople(Guid Author, Guid Participant);
+    const string CardGamePrefix = ResourcePrefix + "share-card/";
     public sealed record Recorded(Guid Id, string Label, DateTime CreatedAt, bool Keep = false);
 
     static string Password() => "aA1!" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
@@ -114,6 +116,41 @@ public static class DisposableFixture {
             return changed == 1 ? Results.NoContent() : Results.Conflict();
         });
 
+        // Isolated card scenarios: new games and matches, bound to recorded disposable people only.
+        group.MapPost("/share-card-scenarios", async (ShareCardPeople r, MeepleBoardDbContext db) => {
+            var recorded = (await Read()).Where(p => p.Label == "sharecard").Select(p => p.Id).ToHashSet();
+            if (r.Author == r.Participant || !recorded.Contains(r.Author) || !recorded.Contains(r.Participant))
+                return Results.BadRequest(new { message = "Only distinct disposable people." });
+            var marker = CardGamePrefix + r.Author.ToString("D");
+            var stamp = Guid.NewGuid().ToString("N")[..6];
+            var game = new Game("Mesa do Cartão " + stamp, marker, null, true);
+            var longGame = new Game("A Grande Expedição: Os Guardiões do Reino das Nuvens — Uma Aventura à Mesa " + stamp, marker, null, true);
+            db.Games.AddRange(game, longGame);
+            var start = DateTime.UtcNow.AddDays(-12);
+            var ids = new Dictionary<string, Guid>();
+            Match Add(string key, int day, string? mode = "COMPETITIVE", string outcome = "Win", int? score = 94, int? minutes = 70, DurationMethod? method = DurationMethod.Measured, bool longTitle = false) {
+                var m = new Match(longTitle ? longGame.Id : game.Id, start.AddDays(day)); m.SetCreator(r.Author);
+                m.UpdateMatchDetails("PRIVATE CARD LOCATION", "PRIVATE CARD SUMMARY", minutes); m.SetDuration(minutes, method);
+                var outcomes = new Dictionary<Guid, string> { [r.Author] = outcome, [r.Participant] = mode == "COOPERATIVE" || outcome == "Draw" ? outcome : outcome == "Win" ? "Loss" : "Undefined" };
+                if (mode != null) m.SetExplicitResult(mode, outcome, false, outcomes);
+                var own = new MatchPlayer(m.Id, r.Author); own.UpdateScore(score);
+                var other = new MatchPlayer(m.Id, r.Participant); other.UpdateScore(10000);
+                if (mode != null) { own.SetOutcome(outcomes[r.Author]); other.SetOutcome(outcomes[r.Participant]); }
+                else own.SetWinner(true); // deliberately untrusted legacy result
+                m.MatchPlayers.Add(own); m.MatchPlayers.Add(other);
+                var diary = new MatchJournalEntry(m.Id, r.Author); diary.Update(7, "PRIVATE CARD NOTE", "PRIVATE CARD TAG");
+                m.JournalEntries.Add(diary); db.Matches.Add(m); ids[key] = m.Id; return m;
+            }
+            Add("earlier", 0); Add("second", 1); Add("normal", 2); Add("later", 3);
+            Add("unknown", 4, outcome: "Undefined"); Add("draw", 5, outcome: "Draw");
+            Add("cooperative", 6, mode: "COOPERATIVE"); Add("zero", 7, score: 0);
+            Add("noDuration", 8, score: null, minutes: null, method: DurationMethod.Unknown);
+            Add("estimated", 9, minutes: 35, method: DurationMethod.Estimated);
+            Add("longTitle", 10, longTitle: true); Add("legacy", 10, mode: null);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { ids, gameId = game.Id, longGameId = longGame.Id });
+        });
+
         // A match as older versions stored it: rating and tags on the match itself, no diary entries. With or without a
         // known author (CreatorId), between disposable people only.
         group.MapPost("/legacy-match", async (LegacyMatch r, MeepleBoardDbContext db, IGameRepository games) => {
@@ -194,6 +231,9 @@ public static class DisposableFixture {
         await db.RefreshTokens.Where(t => everyone.Contains(t.UserId)).ExecuteDeleteAsync();
         await db.EmailResendLogs.Where(l => everyone.Contains(l.UserId)).ExecuteDeleteAsync();
         foreach (var game in games) await gamesRepository.RecomputeMeepleBoardRatingAsync(game);
+        var cardMarkers = everyone.Select(id => CardGamePrefix + id.ToString("D")).ToArray();
+        // Never remove an existing catalogue game or one still referenced by anyone.
+        await db.Games.Where(g => cardMarkers.Contains(g.Description) && !g.Matches.Any() && !g.UserGameLibraries.Any()).ExecuteDeleteAsync();
         foreach (var file in files) { try { await photos.DeleteAsync(file); } catch { /* already gone */ } }
         var removed = new List<Guid>();
         foreach (var id in everyone) {

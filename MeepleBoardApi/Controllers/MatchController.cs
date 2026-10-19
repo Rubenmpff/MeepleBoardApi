@@ -44,6 +44,21 @@ namespace MeepleBoardApi.Controllers
             catch (UnauthorizedAccessException) { return Forbid(); }
         }
 
+        // Limited to the isolated host until native export validation is complete.
+        [HttpGet("{id:guid}/share-card")]
+        public async Task<ActionResult<MatchShareCardDto>> GetShareCard(Guid id, [FromQuery] bool includeOrdinal,
+            [FromServices] IHostEnvironment environment, CancellationToken cancellationToken)
+        {
+            if (!environment.IsEnvironment("DeviceTests")) return NotFound();
+            try
+            {
+                var card = await _matchService.GetShareCardAsync(id, User.GetUserId(), includeOrdinal, cancellationToken);
+                return card == null ? NotFound() : Ok(card);
+            }
+            catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (KeyNotFoundException) { return NotFound(); }
+        }
+
         [HttpGet("last")]
         [Authorize]
         public async Task<IActionResult> GetLastMatchForUser()

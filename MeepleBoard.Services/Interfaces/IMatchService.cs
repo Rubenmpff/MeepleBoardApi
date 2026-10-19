@@ -7,6 +7,7 @@ namespace MeepleBoard.Services.Interfaces
     {
         Task<IEnumerable<MatchDto>> GetAllAsync(Guid viewerId, int pageIndex = 0, int pageSize = 10, CancellationToken cancellationToken = default);
         Task<MatchDto?> GetByIdAsync(Guid id, Guid viewerId, CancellationToken cancellationToken = default);
+        Task<MatchShareCardDto?> GetShareCardAsync(Guid id, Guid viewerId, bool includeOrdinal, CancellationToken cancellationToken = default);
         Task<IEnumerable<MatchDto>> GetByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
         Task<IEnumerable<MatchDto>> GetByGameIdAsync(Guid gameId, CancellationToken cancellationToken = default);
         Task<IEnumerable<MatchDto>> GetRecentMatchesAsync(int count, CancellationToken cancellationToken = default);
