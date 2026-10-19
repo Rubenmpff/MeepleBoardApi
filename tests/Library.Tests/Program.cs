@@ -91,6 +91,22 @@ await Check("visitor and another user cannot mutate this library", async () => {
     }
     await VerifyPrice(null, GameLibraryStatus.Owned);
 });
+await Check("private and friends-only reads return real HTTP 403 without exposing collection data in the normal controller", async () => {
+    var entry=f.Entry;
+    f.Owner.SetLibraryPrivacy(LibraryPrivacy.Private);
+    await Request(HttpMethod.Get, root, null, HttpStatusCode.Unauthorized, null);
+    var denied=await Request(HttpMethod.Get, root, null, HttpStatusCode.Forbidden, Guid.NewGuid());
+    using(var json=JsonDocument.Parse(denied)) Assert(json.RootElement.EnumerateObject().Select(x=>x.Name).SequenceEqual(new[]{"message"}));
+    Assert(!denied.Contains(f.Game.Id.ToString()) && !denied.Contains("pricePaid"));
+    await VerifyPrice(null,GameLibraryStatus.Owned);
+    f.Owner.SetLibraryPrivacy(LibraryPrivacy.FriendsOnly);
+    await Request(HttpMethod.Get, root, null, HttpStatusCode.Forbidden, Guid.NewGuid());
+    f.AcceptedFriend=true;
+    await Request(HttpMethod.Get, root, null, HttpStatusCode.OK, Guid.NewGuid());
+    f.AcceptedFriend=false;f.Owner.SetLibraryPrivacy(LibraryPrivacy.Public);
+    await Request(HttpMethod.Get, root, null, HttpStatusCode.OK, Guid.NewGuid());
+    Assert(ReferenceEquals(entry,f.Entry));
+});
 await Check("removal preserves catalogue and played history", async () => {
     await Request(HttpMethod.Delete, root + "/" + f.Game.Id, null, HttpStatusCode.NoContent, f.Owner.Id);
     Assert(f.Entry == null && f.CatalogueReads > 0);
@@ -143,6 +159,7 @@ public class Fixture {
     public UserGameLibrary? Entry;
     public List<FriendGameEntryProjection> FriendEntries = [];
     public int CatalogueReads;
+    public bool AcceptedFriend;
     public UserGameLibraryService Service;
     public Fixture() {
         T Unused<T>() where T : class => Stub.Create<T>((m, a) => throw new Exception("Unexpected dependency " + m.Name));
@@ -164,7 +181,7 @@ public class Fixture {
         });
         var users = Stub.Create<IUserRepository>((m, a) => m.Name == "GetByIdAsync" ? Task.FromResult<User?>(Owner) : throw new Exception(m.Name));
         var matches = Stub.Create<IMatchRepository>((m, a) => m.Name == "GetPlayCountsByGameForUserAsync" ? Task.FromResult<IReadOnlyDictionary<Guid, (int Count, DateTime LastPlayed)>>(new Dictionary<Guid, (int Count, DateTime LastPlayed)> { [Game.Id] = (3, DateTime.UtcNow.AddDays(-1)) }) : throw new Exception("Unexpected match mutation: " + m.Name));
-        Service = new(library, games, users, matches, Unused<IFriendshipRepository>(), Unused<IBGGService>(), Unused<IGameService>(), new MapperConfiguration(c => c.AddProfile<MappingEntityToDto>()).CreateMapper(), NoBlocks.Create());
+        Service = new(library, games, users, matches, Stub.Create<IFriendshipRepository>((m,a)=>m.Name=="ExistsAcceptedAsync"?Task.FromResult(AcceptedFriend):throw new Exception(m.Name)), Unused<IBGGService>(), Unused<IGameService>(), new MapperConfiguration(c => c.AddProfile<MappingEntityToDto>()).CreateMapper(), NoBlocks.Create());
     }
     Task Add(UserGameLibrary entry) { entry.GetType().GetProperty("Game")!.SetValue(entry, Game); Entry = entry; return Task.CompletedTask; }
     Task Remove() { Entry = null; return Task.CompletedTask; }
