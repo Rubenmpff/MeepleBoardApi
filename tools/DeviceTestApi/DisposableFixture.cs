@@ -23,6 +23,7 @@ public static class DisposableFixture {
     // Keep: people for a manual validation (the iPhone), never swept; removed only by DELETE /fixture.
     public sealed record PeopleRequest(string Label, List<PersonSpec> People, List<List<string>>? Friends = null, List<List<string>>? Pending = null, bool Keep = false);
     public sealed record LegacyMatch(string Game, List<Guid> Players, Guid? Creator, double? Rating, string? Tags);
+    public sealed record RankingFixtureEdit(Guid MatchId,string Kind,string Value);
     public sealed record ShareCardPeople(Guid Author, Guid Participant);
     const string CardGamePrefix = ResourcePrefix + "share-card/";
     public sealed record Recorded(Guid Id, string Label, DateTime CreatedAt, bool Keep = false);
@@ -116,6 +117,62 @@ public static class DisposableFixture {
             return changed == 1 ? Results.NoContent() : Results.Conflict();
         });
 
+        // Rankings fixtures are restricted to this verifier's ledger label, never the prepared walkthrough people.
+        group.MapPost("/rankings-world", async (List<Guid> people, MeepleBoardDbContext db) => {
+            var allowed=(await Read()).Where(x=>x.Label=="rankings").Select(x=>x.Id).ToHashSet();
+            if(people.Count!=5 || people.Distinct().Count()!=5 || people.Any(x=>!allowed.Contains(x)))return Results.BadRequest();
+            var longNames=new[]{"Maria Leonor de Albuquerque e Vasconcelos", "Francisco Miguel de Oliveira e Sá da Costa"};
+            for(var index=0;index<longNames.Length;index++){
+                var person=await db.Users.SingleAsync(u=>u.Id==people[index+1]);
+                person.UserName=longNames[index]+" "+Guid.NewGuid().ToString("N")[..4];person.NormalizedUserName=person.UserName.ToUpperInvariant();
+            }
+            var marker=ResourcePrefix+"rankings/"+people[0].ToString("D");
+            var game=new Game("Mesa dos Rankings "+Guid.NewGuid().ToString("N")[..6],marker,null,true);
+            var other=new Game("Outro jogo dos Rankings",marker,null,true);db.Games.AddRange(game,other);
+            var ids=new Dictionary<string,Guid>();
+            void Add(string key,Guid a,Guid? b,string? mode="COMPETITIVE",string result="Win",int age=3){
+                var m=new Match(game.Id,DateTime.UtcNow.AddDays(-age));m.SetCreator(a);m.UpdateMatchDetails("PRIVATE RANKING PLACE","PRIVATE RANKING SUMMARY",60);
+                var own=new MatchPlayer(m.Id,a);own.UpdateScore(0);m.MatchPlayers.Add(own);
+                var outcomes=new Dictionary<Guid,string>{{a,result}};
+                if(b is {} second){var p=new MatchPlayer(m.Id,second);p.UpdateScore(9999);m.MatchPlayers.Add(p);outcomes[second]=mode=="COOPERATIVE"||result=="Draw"?result:result=="Win"?"Loss":result=="Loss"?"Win":"Undefined";}
+                if(mode!=null){m.SetExplicitResult(mode,mode=="COMPETITIVE"&&result=="Loss"?"Win":result,false,outcomes);foreach(var p in m.MatchPlayers)p.SetOutcome(outcomes[p.UserId]);}else own.SetWinner(true);
+                var journal=new MatchJournalEntry(m.Id,a);journal.Update(7.5,"PRIVATE RANKING NOTE","PRIVATE RANKING TAG");m.JournalEntries.Add(journal);
+                db.Matches.Add(m);ids[key]=m.Id;
+            }
+            Add("win",people[0],people[1]);Add("loss",people[0],people[1],result:"Loss");Add("draw",people[0],people[1],result:"Draw");
+            Add("unknown",people[0],people[1],result:"Undefined");Add("solo",people[0],null,"SOLO");Add("coop",people[0],people[1],"COOPERATIVE");
+            Add("legacy",people[0],people[1],null);Add("old",people[0],people[1],age:400);
+            Add("friendWin",people[2],people[3]);Add("friendLoss",people[2],people[3],result:"Loss");
+            await db.SaveChangesAsync();return Results.Ok(new {gameId=game.Id,otherGameId=other.Id,ids});
+        });
+        group.MapPost("/rankings-edit",async(RankingFixtureEdit r,MeepleBoardDbContext db)=>{
+            var allowed=(await Read()).Where(x=>x.Label=="rankings").Select(x=>x.Id).ToHashSet();
+            var m=await db.Matches.Include(x=>x.MatchPlayers).SingleOrDefaultAsync(x=>x.Id==r.MatchId);
+            if(m==null||m.CreatorId==null||!allowed.Contains(m.CreatorId.Value)||m.MatchPlayers.Any(p=>!allowed.Contains(p.UserId)))return Results.BadRequest();
+            var players=m.MatchPlayers.ToList();
+            if(r.Kind=="result" || r.Kind=="mode"){
+                var mode=r.Kind=="mode"?r.Value:m.GameMode??"COMPETITIVE";var result=r.Kind=="result"?r.Value:m.Result??"Win";
+                var outcomes=players.ToDictionary(p=>p.UserId,p=>p.UserId==m.CreatorId?result:mode=="COOPERATIVE"||result=="Draw"?result:result=="Win"?"Loss":"Win");
+                m.SetExplicitResult(mode,result,false,outcomes);foreach(var p in players)p.SetOutcome(outcomes[p.UserId]);
+            } else if(r.Kind=="date")m.SetMatchDate(m.MatchDate.AddHours(-1));
+            else if(r.Kind=="game"){if(!Guid.TryParse(r.Value,out var gameId)||!await db.Games.AnyAsync(g=>g.Id==gameId&&g.Description.StartsWith(ResourcePrefix+"rankings/")))return Results.BadRequest();m.SetGameId(gameId);}
+            else if(r.Kind=="score")players[0].UpdateScore(players[0].Score==0?1:0);
+            else if(r.Kind=="notes"){m.UpdateMatchDetails("PRIVATE CHANGED PLACE","PRIVATE CHANGED SUMMARY",80);var j=await db.MatchJournalEntries.FirstAsync(x=>x.MatchId==m.Id);j.Update(j.PersonalRating,"PRIVATE CHANGED NOTE","PRIVATE CHANGED TAG");}
+            else if(r.Kind=="remove"){var p=players.FirstOrDefault(p=>p.UserId!=m.CreatorId);if(p==null)return Results.BadRequest();db.MatchPlayers.Remove(p);}
+            else if(r.Kind=="add"){if(!Guid.TryParse(r.Value,out var who)||!allowed.Contains(who)||players.Any(p=>p.UserId==who))return Results.BadRequest();var added=new MatchPlayer(m.Id,who);db.MatchPlayers.Add(added);m.MatchPlayers.Add(added);}
+            else return Results.BadRequest();
+            await db.SaveChangesAsync();return Results.Ok();
+        });
+        group.MapPost("/rankings-audit",async(List<Guid> people,MeepleBoardDbContext db)=>{
+            var allowed=(await Read()).Where(x=>x.Label=="rankings").Select(x=>x.Id).ToHashSet();if(people.Count==0||people.Any(x=>!allowed.Contains(x)))return Results.BadRequest();
+            var ids=await db.Matches.Where(m=>m.CreatorId!=null&&people.Contains(m.CreatorId.Value)).Select(m=>m.Id).ToListAsync();
+            // All these reads execute against the isolated SQL Server, including the schema sanity check.
+            var sqlTables=await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM sys.tables WHERE name IN ('FriendRankingPreferences','FriendRankingDeclarations','FriendRankingMatchStates','FriendRankingContests')").SingleAsync();
+            return Results.Ok(new {sqlTables,preferences=await db.FriendRankingPreferences.Where(x=>people.Contains(x.UserId)).ToListAsync(),
+                declarations=await db.FriendRankingDeclarations.Where(x=>people.Contains(x.UserId)).ToListAsync(),states=await db.FriendRankingMatchStates.Where(x=>ids.Contains(x.MatchId)).Select(x=>new{x.MatchId,x.ParticipationRevision,x.ResultRevision}).ToListAsync(),
+                contests=await db.FriendRankingContests.Where(x=>ids.Contains(x.MatchId)).ToListAsync(),journals=await db.MatchJournalEntries.Where(x=>ids.Contains(x.MatchId)).Select(x=>new{x.MatchId,x.PersonalRating,x.Notes,x.Tags}).ToListAsync()});
+        });
+
         // Isolated card scenarios: new games and matches, bound to recorded disposable people only.
         group.MapPost("/share-card-scenarios", async (ShareCardPeople r, MeepleBoardDbContext db) => {
             var recorded = (await Read()).Where(p => p.Label == "sharecard").Select(p => p.Id).ToHashSet();
@@ -190,7 +247,7 @@ public static class DisposableFixture {
             try {
                 var record = await Read();
                 if (ids.Any(id => record.All(x => x.Id != id))) return Results.BadRequest(new { message = "Only disposable people." });
-                var removed = await Remove(db, users, games, photos, ids);
+                var removed = await Remove(db, users, games, photos, ids, record.Any(x => ids.Contains(x.Id) && x.Label != "rankings"));
                 await Write(record.Where(x => !removed.Contains(x.Id)).ToList());
                 return Results.Ok(new { removed = removed.Count });
             } finally { gate.Release(); }
@@ -203,14 +260,14 @@ public static class DisposableFixture {
                 var record = await Read();
                 var limit = DateTime.UtcNow.AddMinutes(-(olderThanMinutes ?? 30));
                 var stale = record.Where(x => x.CreatedAt < limit && !x.Keep).Select(x => x.Id).ToList();
-                var removed = stale.Count == 0 ? [] : await Remove(db, users, games, photos, stale);
+                var removed = stale.Count == 0 ? [] : await Remove(db, users, games, photos, stale, record.Any(x => stale.Contains(x.Id) && x.Label != "rankings"));
                 await Write(record.Where(x => !removed.Contains(x.Id)).ToList());
                 return Results.Ok(new { removed = removed.Count });
             } finally { gate.Release(); }
         });
     }
 
-    static async Task<List<Guid>> Remove(MeepleBoardDbContext db, UserManager<User> users, IGameRepository gamesRepository, IPhotoStorageService photos, List<Guid> everyone) {
+    static async Task<List<Guid>> Remove(MeepleBoardDbContext db, UserManager<User> users, IGameRepository gamesRepository, IPhotoStorageService photos, List<Guid> everyone, bool removeUnownedResourceFixtures) {
         var matches = await db.Matches.Where(m => m.MatchPlayers.Any(p => everyone.Contains(p.UserId)) || (m.CreatorId != null && everyone.Contains(m.CreatorId.Value))).Select(m => m.Id).ToListAsync();
         // The stored files of the diary photos that go with these matches (otherwise they stay behind as orphans).
         var files = (await db.MatchJournalEntries.AsNoTracking().Where(e => matches.Contains(e.MatchId)).ToListAsync()).SelectMany(e => e.PhotoUrls).ToList();
@@ -225,13 +282,14 @@ public static class DisposableFixture {
         await db.ExperienceReports.Where(r => everyone.Contains(r.ReporterId)).ExecuteDeleteAsync();
         await db.GameResourceReports.Where(r => everyone.Contains(r.UserId)).ExecuteDeleteAsync();
         await db.GameResources.Where(r => r.SuggestedById != null && everyone.Contains(r.SuggestedById.Value)).ExecuteDeleteAsync();
-        await db.GameResources.Where(r => r.Url.StartsWith(ResourcePrefix)).ExecuteDeleteAsync();
+        // Rankings create no resource fixtures: their cleanup must not sweep another validation set's URLs.
+        if (removeUnownedResourceFixtures) await db.GameResources.Where(r => r.Url.StartsWith(ResourcePrefix)).ExecuteDeleteAsync();
         await db.Friendships.Where(f => everyone.Contains(f.UserAId) || everyone.Contains(f.UserBId)).ExecuteDeleteAsync();
         await db.UserGameLibraries.Where(l => everyone.Contains(l.UserId)).ExecuteDeleteAsync();
         await db.RefreshTokens.Where(t => everyone.Contains(t.UserId)).ExecuteDeleteAsync();
         await db.EmailResendLogs.Where(l => everyone.Contains(l.UserId)).ExecuteDeleteAsync();
         foreach (var game in games) await gamesRepository.RecomputeMeepleBoardRatingAsync(game);
-        var cardMarkers = everyone.Select(id => CardGamePrefix + id.ToString("D")).ToArray();
+        var cardMarkers = everyone.SelectMany(id => new[]{CardGamePrefix + id.ToString("D"),ResourcePrefix + "rankings/" + id.ToString("D")}).ToArray();
         // Never remove an existing catalogue game or one still referenced by anyone.
         await db.Games.Where(g => cardMarkers.Contains(g.Description) && !g.Matches.Any() && !g.UserGameLibraries.Any()).ExecuteDeleteAsync();
         foreach (var file in files) { try { await photos.DeleteAsync(file); } catch { /* already gone */ } }

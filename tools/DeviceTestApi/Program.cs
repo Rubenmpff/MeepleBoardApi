@@ -37,11 +37,13 @@ var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<str
     ["Jwt:Issuer"] = "MeepleBoardDeviceTests", ["Jwt:Audience"] = "MeepleBoardDeviceTests"
 }).Build();
 builder.Services.AddInfrastructure(config);
+builder.Services.AddScoped<RankingRevisionInterceptor>();
+builder.Services.AddDbContext<MeepleBoardDbContext>((sp, options) => options.AddInterceptors(sp.GetRequiredService<RankingRevisionInterceptor>()));
 builder.Services.AddIdentityConfiguration(config);
 builder.Services.Configure<JwtSettings>(o => { o.Key = config["JWT_KEY"]!; o.Issuer = config["Jwt:Issuer"]!; o.Audience = config["Jwt:Audience"]!; o.ExpiryHours = 24; });
 builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 builder.Services.AddAuthorization();
-builder.Services.AddControllers().AddApplicationPart(typeof(MatchController).Assembly);
+builder.Services.AddControllers(o=>o.Filters.Add<RankingConcurrencyFilter>()).AddApplicationPart(typeof(MatchController).Assembly);
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.RemoveAll<IEmailService>(); builder.Services.AddSingleton<IEmailService>(new OfflineEmail(Path.Combine(dataPath, "outbox")));
 builder.Services.RemoveAll<INotificationService>(); builder.Services.AddSingleton<INotificationService, OfflineNotifications>();
@@ -58,6 +60,7 @@ SessionCloseFixture.Map(app, dataPath);
 AccountDeletionFixture.Map(app, dataPath);
 RoteiroCleanupFixture.Map(app, dataPath);
 DisposableFixture.Map(app, dataPath);
+FriendRankingEndpoints.Map(app);
 await DeviceDatabase.Prepare(app.Services, dataPath, connection);
 if (args.Contains("--audit-only")) return;
 Console.WriteLine("DeviceTests ready on port 5099; synthetic accounts: " + Path.Combine(dataPath, "accounts.json"));
@@ -117,6 +120,11 @@ public static class DeviceDatabase {
             if (community.UpOperations.Count != 15 || communityColumns.Length != 7 || communityColumns.Any(c => !c.StartsWith("AspNetUsers.") || !c.EndsWith(":True"))
                 || !communityTables.SequenceEqual(new[] { "PhotoReports", "UserBlocks", "UserReports" })
                 || community.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation>().Count() != 5) throw new Exception("Unexpected blocks/reports/suspension migration changes");
+            var friendRankings = migrations.CreateMigration(migrations.Migrations["20261019161601_AddFriendRankings"], review.Database.ProviderName!);
+            var rankingTables = friendRankings.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.CreateTableOperation>().Select(t=>t.Name).OrderBy(n=>n).ToArray();
+            if (!rankingTables.SequenceEqual(new[]{"FriendRankingContests","FriendRankingDeclarations","FriendRankingMatchStates","FriendRankingPreferences"})
+                || friendRankings.UpOperations.Any(o=>o is not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateTableOperation and not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation))
+                throw new Exception("Unexpected friend rankings migration changes");
             // Photos published with an experience: one new table, removed with its publication; no existing row is touched.
             var publicationPhotos = migrations.CreateMigration(migrations.Migrations["20261018163245_AddPublicationPhotos"], review.Database.ProviderName!);
             if (publicationPhotos.UpOperations.Count != 2
@@ -135,6 +143,7 @@ public static class DeviceDatabase {
                 // Deleting a game leaves sessions in place with no planned game.
                 "REFERENCES [Games] ([Id]) ON DELETE SET NULL",
                 // A publication goes with its diary entry; reports go with the publication.
+                "REFERENCES [Matches] ([Id]) ON DELETE CASCADE", "REFERENCES [AspNetUsers] ([Id]) ON DELETE CASCADE",
                 "REFERENCES [MatchJournalEntries] ([Id]) ON DELETE CASCADE", "REFERENCES [MatchExperiencePublications] ([Id]) ON DELETE CASCADE"];
             var auditedSql = approvedResourceKeys.Aggregate(sql.Replace(approvedDefaultDrop, ""), (text, clause) => text.Replace(clause, ""));
             if (auditedSql.Contains("DROP ") || auditedSql.Contains("UPDATE [Matches]") || auditedSql.Contains("DELETE ")) throw new Exception("Unexpected destructive migration SQL");

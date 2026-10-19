@@ -243,6 +243,119 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.ToTable("ExperienceReports");
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingContest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ClosedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long?>("ClosedRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("OpenedRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("MatchId", "Status");
+
+                    b.ToTable("FriendRankingContests");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingDeclaration", b =>
+                {
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long?>("ParticipationRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ResultRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("MatchId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("FriendRankingDeclarations");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingMatchState", b =>
+                {
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("ParticipationRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ResultRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("MatchId");
+
+                    b.ToTable("FriendRankingMatchStates");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingPreference", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Visibility")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasDefaultValue("Off");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("FriendRankingPreferences");
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.Game", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1464,6 +1577,53 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("Publication");
 
                     b.Navigation("Reporter");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingContest", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("MeepleBoard.Domain.Entities.Match", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingDeclaration", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.Match", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingMatchState", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.Match", null)
+                        .WithOne()
+                        .HasForeignKey("MeepleBoard.Domain.Entities.FriendRankingMatchState", "MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingPreference", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.Game", b =>

@@ -17,6 +17,11 @@ namespace MeepleBoard.Infra.Data.Context
                 QueryTrackingBehavior.TrackAll;
         }
 
+        public DbSet<FriendRankingPreference> FriendRankingPreferences => Set<FriendRankingPreference>();
+        public DbSet<FriendRankingMatchState> FriendRankingMatchStates => Set<FriendRankingMatchState>();
+        public DbSet<FriendRankingDeclaration> FriendRankingDeclarations => Set<FriendRankingDeclaration>();
+        public DbSet<FriendRankingContest> FriendRankingContests => Set<FriendRankingContest>();
+
         // ── Existentes ────────────────────────────────────────────────────────
         public DbSet<Game> Games { get; set; }
 
@@ -55,6 +60,7 @@ namespace MeepleBoard.Infra.Data.Context
             ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+            modelBuilder.ConfigureFriendRankings();
 
             modelBuilder.ApplyConfigurationsFromAssembly(
                 typeof(MeepleBoardDbContext).Assembly
