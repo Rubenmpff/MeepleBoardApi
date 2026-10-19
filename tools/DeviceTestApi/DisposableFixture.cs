@@ -155,6 +155,10 @@ public static class DisposableFixture {
                 var outcomes=players.ToDictionary(p=>p.UserId,p=>p.UserId==m.CreatorId?result:mode=="COOPERATIVE"||result=="Draw"?result:result=="Win"?"Loss":"Win");
                 m.SetExplicitResult(mode,result,false,outcomes);foreach(var p in players)p.SetOutcome(outcomes[p.UserId]);
             } else if(r.Kind=="date")m.SetMatchDate(m.MatchDate.AddHours(-1));
+            else if(r.Kind=="date-exact"){
+                if(!DateTime.TryParse(r.Value,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.AssumeUniversal|System.Globalization.DateTimeStyles.AdjustToUniversal,out var date))return Results.BadRequest();
+                m.SetMatchDate(date);
+            }
             else if(r.Kind=="game"){if(!Guid.TryParse(r.Value,out var gameId)||!await db.Games.AnyAsync(g=>g.Id==gameId&&g.Description.StartsWith(ResourcePrefix+"rankings/")))return Results.BadRequest();m.SetGameId(gameId);}
             else if(r.Kind=="score")players[0].UpdateScore(players[0].Score==0?1:0);
             else if(r.Kind=="notes"){m.UpdateMatchDetails("PRIVATE CHANGED PLACE","PRIVATE CHANGED SUMMARY",80);var j=await db.MatchJournalEntries.FirstAsync(x=>x.MatchId==m.Id);j.Update(j.PersonalRating,"PRIVATE CHANGED NOTE","PRIVATE CHANGED TAG");}

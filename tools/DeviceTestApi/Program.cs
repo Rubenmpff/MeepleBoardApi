@@ -1,4 +1,6 @@
-﻿using System.Security.Cryptography;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
+using System.Security.Cryptography;
 using System.Text.Json;
 using AutoMapper;
 using MeepleBoard.CrossCutting.IoC;
@@ -28,6 +30,7 @@ var dataPath = args.FirstOrDefault(a => a.StartsWith("--data="))?[7..] ?? Path.C
 dataPath = Path.GetFullPath(dataPath);
 Directory.CreateDirectory(dataPath);
 var connection = DeviceTestSql.Resolve(args.Contains("--audit-only"));
+if (args.Contains("--benchmark-world")) { await WorldRankingBenchmark.Run(connection,dataPath); return; }
 if (args.Contains("--sql-probe")) { await DeviceTestSql.Probe(connection); return; }
 var sqlCheck = args.FirstOrDefault(a => a.StartsWith("--verify-sql="));
 if (sqlCheck != null) { await DeviceSqlChecks.Run(connection, dataPath, sqlCheck[13..]); return; }
@@ -43,6 +46,15 @@ builder.Services.AddIdentityConfiguration(config);
 builder.Services.Configure<JwtSettings>(o => { o.Key = config["JWT_KEY"]!; o.Issuer = config["Jwt:Issuer"]!; o.Audience = config["Jwt:Audience"]!; o.ExpiryHours = 24; });
 builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 builder.Services.AddAuthorization();
+builder.Services.AddRateLimiter(o=>{
+    o.RejectionStatusCode=429;
+    o.AddPolicy("world-ranking-read",context=>{
+        var actor=context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value??context.Connection.RemoteIpAddress?.ToString()??"anonymous";
+        return context.Request.Query["scope"]=="world"
+            ? RateLimitPartition.GetFixedWindowLimiter("world:"+actor,_=>new FixedWindowRateLimiterOptions{PermitLimit=120,Window=TimeSpan.FromMinutes(1),QueueLimit=0,AutoReplenishment=true})
+            : RateLimitPartition.GetNoLimiter("friends:"+actor);
+    });
+});
 builder.Services.AddControllers(o=>o.Filters.Add<RankingConcurrencyFilter>()).AddApplicationPart(typeof(MatchController).Assembly);
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.RemoveAll<IEmailService>(); builder.Services.AddSingleton<IEmailService>(new OfflineEmail(Path.Combine(dataPath, "outbox")));
@@ -54,7 +66,7 @@ builder.Services.AddSingleton<Hangfire.IBackgroundJobClient, DisabledBackgroundJ
 // The only job that runs is the real session auto-close job, on a timer (Hangfire runs it in production).
 if (!args.Contains("--verify") && !args.Contains("--audit-only")) builder.Services.AddHostedService<DeviceSessionAutoClose>();
 await using var app = builder.Build();
-app.UseCors(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers();
+app.UseCors(); app.UseAuthentication(); app.UseRateLimiter(); app.UseAuthorization(); app.MapControllers();
 app.MapGet("/device-test/health", () => new { environment = "DeviceTests", database = "MeepleBoard_DeviceTests", externalDelivery = false });
 SessionCloseFixture.Map(app, dataPath);
 AccountDeletionFixture.Map(app, dataPath);
@@ -125,6 +137,9 @@ public static class DeviceDatabase {
             if (!rankingTables.SequenceEqual(new[]{"FriendRankingContests","FriendRankingDeclarations","FriendRankingMatchStates","FriendRankingPreferences"})
                 || friendRankings.UpOperations.Any(o=>o is not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateTableOperation and not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation))
                 throw new Exception("Unexpected friend rankings migration changes");
+            var publicRanking = migrations.CreateMigration(migrations.Migrations["20261019181810_AddPublicRankingConsent"], review.Database.ProviderName!);
+            if(publicRanking.UpOperations.Count!=4 || publicRanking.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.AddColumnOperation>().Count()!=2 || publicRanking.UpOperations.Any(o=>o is not Microsoft.EntityFrameworkCore.Migrations.Operations.AddColumnOperation and not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation))
+                throw new Exception("Unexpected public ranking migration changes");
             // Photos published with an experience: one new table, removed with its publication; no existing row is touched.
             var publicationPhotos = migrations.CreateMigration(migrations.Migrations["20261018163245_AddPublicationPhotos"], review.Database.ProviderName!);
             if (publicationPhotos.UpOperations.Count != 2

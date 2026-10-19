@@ -6,8 +6,12 @@ public static class FriendRankingConfiguration
 {
     public static void ConfigureFriendRankings(this ModelBuilder model)
     {
+        model.Entity<Match>().HasIndex(x => x.GameId);
+        model.Entity<Match>().HasIndex(x => new { x.GameId, x.MatchDate });
         model.Entity<FriendRankingPreference>(b => {
             b.HasKey(x => x.UserId); b.Property(x => x.Visibility).HasMaxLength(16).HasDefaultValue("Off");
+            b.Property(x => x.PublicConsentVersion).HasMaxLength(24);
+            b.HasIndex(x => new { x.Visibility, x.UserId });
             b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         model.Entity<FriendRankingMatchState>(b => {

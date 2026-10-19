@@ -5,6 +5,8 @@ public sealed class FriendRankingPreference
 {
     public Guid UserId { get; set; }
     public string Visibility { get; set; } = "Off";
+    public DateTime? PublicConsentAt { get; set; }
+    public string? PublicConsentVersion { get; set; }
     public DateTime UpdatedAt { get; set; }
 }
 public sealed class FriendRankingMatchState

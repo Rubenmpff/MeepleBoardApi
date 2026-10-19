@@ -341,6 +341,13 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("PublicConsentAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PublicConsentVersion")
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("datetime2");
 
@@ -352,6 +359,8 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .HasDefaultValue("Off");
 
                     b.HasKey("UserId");
+
+                    b.HasIndex("Visibility", "UserId");
 
                     b.ToTable("FriendRankingPreferences");
                 });
@@ -860,11 +869,13 @@ namespace MeepleBoard.Infra.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("GameId");
-
                     b.HasIndex("GameSessionId");
 
                     b.HasIndex("WinnerId");
+
+                    b.HasIndex("GameId");
+
+                    b.HasIndex("GameId", "MatchDate");
 
                     b.ToTable("Matches");
                 });

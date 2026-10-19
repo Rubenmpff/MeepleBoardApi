@@ -1,5 +1,7 @@
 # Rankings entre amigos — implementação isolada em DeviceTests
 
+**Extensão atual:** [Amigos / Mundial e Público, implementados só em DeviceTests](rankings-mundiais-devicetests.md). O contrato abaixo documenta a primeira entrega entre amigos; o relatório da extensão prevalece quanto a âmbitos, visibilidade Pública e paginação mundial.
+
 Implementado em 19/10/2026. As rotas e o intercetor de revisões são registados **só por `tools/DeviceTestApi/Program.cs`**, que cria o ambiente DeviceTests e valida a ligação exclusiva `MeepleBoard_DeviceTests`. O arranque habitual da API não regista esta funcionalidade. Não há autorização de integração ou publicação.
 
 ## Dados e migração

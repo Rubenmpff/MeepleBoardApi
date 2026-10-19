@@ -20,6 +20,10 @@ using(var db=new MeepleBoardDbContext(new DbContextOptionsBuilder<MeepleBoardDbC
  var migrations=db.GetService<IMigrationsAssembly>();var key=migrations.Migrations.Keys.Single(k=>k.EndsWith("_AddFriendRankings"));
  var migration=migrations.CreateMigration(migrations.Migrations[key],db.Database.ProviderName!);
  Check(migration.UpOperations.OfType<CreateTableOperation>().Count()==4&&migration.UpOperations.All(o=>o is CreateTableOperation or CreateIndexOperation),"migration adds only four tables and indexes; no historical updates");
+ var publicKey=migrations.Migrations.Keys.Single(k=>k.EndsWith("_AddPublicRankingConsent"));
+ var publicMigration=migrations.CreateMigration(migrations.Migrations[publicKey],db.Database.ProviderName!);
+ Check(publicMigration.UpOperations.Count==4 && publicMigration.UpOperations.OfType<AddColumnOperation>().All(c=>c.Table=="FriendRankingPreferences"&&c.IsNullable) && publicMigration.UpOperations.OfType<AddColumnOperation>().Count()==2 && publicMigration.UpOperations.OfType<CreateIndexOperation>().Count()==2,"public extension adds nullable consent columns and indexes only, never updates existing visibility");
+ Check(db.Model.FindEntityType(typeof(FriendRankingPreference))!.FindProperty("Visibility")!.GetDefaultValue()!.Equals("Off"),"public extension preserves the Off database default");
  var declaration=db.Model.FindEntityType(typeof(FriendRankingDeclaration))!;
  Check(declaration.FindPrimaryKey()!.Properties.Select(p=>p.Name).SequenceEqual(new[]{"MatchId","UserId"}),"one declaration per person and match");
  Check(db.Model.FindEntityType(typeof(FriendRankingMatchState))!.FindProperty("Version")!.IsConcurrencyToken,"match revisions carry a SQL concurrency token");

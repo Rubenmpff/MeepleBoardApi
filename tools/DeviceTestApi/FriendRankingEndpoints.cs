@@ -6,9 +6,9 @@ using MeepleBoard.Infra.Data.Context;
 using Microsoft.EntityFrameworkCore;
 
 // This route group exists only in the isolated DeviceTests host. It never changes journals or publications.
-public static class FriendRankingEndpoints
+public static partial class FriendRankingEndpoints
 {
-    public sealed record Preference(string Visibility);
+    public sealed record Preference(string Visibility, string? ConsentVersion = null);
     public sealed record Confirmation(Guid MatchId, long ParticipationRevision, long ResultRevision, bool ConfirmParticipation, bool ConfirmResult);
     public sealed record Batch(List<Confirmation> Items);
     public sealed record Removal(Guid MatchId, bool Participation, bool Result);
@@ -39,13 +39,15 @@ public static class FriendRankingEndpoints
         group.MapGet("/availability",()=>Results.Ok(new {available=true}));
         group.MapGet("/preferences",async (ClaimsPrincipal user,MeepleBoardDbContext db)=> Results.Ok(new {visibility=await db.FriendRankingPreferences.Where(x=>x.UserId==user.GetUserId()).Select(x=>x.Visibility).SingleOrDefaultAsync() ?? "Off"}));
         group.MapPut("/preferences",async (Preference body,ClaimsPrincipal user,MeepleBoardDbContext db)=>await Write(db,user.GetUserId(),async()=>{
-            if (body.Visibility is not ("Off" or "Private" or "Friends")) throw new Fault(400,"Escolhe uma visibilidade válida.");
+            if (body.Visibility is not ("Off" or "Private" or "Friends" or "Public")) throw new Fault(400,"Escolhe uma visibilidade válida.");
+            if(body.Visibility=="Public" && body.ConsentVersion!="public-v1") throw new Fault(400,"Revê o alcance público antes de guardar.");
             var id=user.GetUserId(); var pref=await db.FriendRankingPreferences.FindAsync(id);
             if(pref==null){pref=new(){UserId=id};db.FriendRankingPreferences.Add(pref);} pref.Visibility=body.Visibility;pref.UpdatedAt=DateTime.UtcNow;
+            if(body.Visibility=="Public"){pref.PublicConsentAt=pref.UpdatedAt;pref.PublicConsentVersion=body.ConsentVersion;}
             await db.SaveChangesAsync();return Results.Ok(new {visibility=pref.Visibility});
         }));
-        group.MapGet("/games/{gameId:guid}",async (Guid gameId,string? metric,string? period,string? timeZone,int? offset,int? limit,ClaimsPrincipal user,MeepleBoardDbContext db)=>
-            await Write(db,user.GetUserId(),()=>Ranking(db,user.GetUserId(),gameId,metric??"matches",period??"year",timeZone??"UTC",offset??0,limit??30)));
+        group.MapGet("/games/{gameId:guid}",async (Guid gameId,string? metric,string? period,string? timeZone,int? offset,int? limit,string? scope,string? cursor,ClaimsPrincipal user,MeepleBoardDbContext db)=>
+            await Write(db,user.GetUserId(),()=>ReadRanking(db,user.GetUserId(),gameId,metric??"matches",period??"year",timeZone??"UTC",offset??0,limit??30,scope??"friends",cursor))).RequireRateLimiting("world-ranking-read");
         group.MapGet("/history",async(Guid? gameId,string? period,string? timeZone,int? offset,int? limit,bool? includeConfirmed,ClaimsPrincipal user,MeepleBoardDbContext db)=>await Write(db,user.GetUserId(),async()=>{
             var id=user.GetUserId(); var skip=offset??0;var take=limit??20;ValidatePage(skip,take);
             var (start,end)=Bounds(period??"all",timeZone??"UTC",DateTime.UtcNow);
@@ -174,7 +176,7 @@ public static class FriendRankingEndpoints
         var visibility=await db.FriendRankingPreferences.Where(p=>p.UserId==actor).Select(p=>p.Visibility).SingleOrDefaultAsync()??"Off";
         if(visibility=="Off")return Results.Ok(new {visibility,items=Array.Empty<RankingRow>(),myRow=(RankingRow?)null,total=0,empty=true,start,endExclusive=end,asOf=now});
         var people=await db.Users.AsNoTracking().Where(u=>u.DeletedAt==null && (u.SuspendedAt==null || u.SuspendedUntil!=null && u.SuspendedUntil<=now) &&
-            (u.Id==actor || db.FriendRankingPreferences.Any(p=>p.UserId==u.Id && p.Visibility=="Friends") &&
+            (u.Id==actor || db.FriendRankingPreferences.Any(p=>p.UserId==u.Id && (p.Visibility=="Friends" || p.Visibility=="Public" && p.PublicConsentAt!=null && p.PublicConsentVersion=="public-v1")) &&
             db.Friendships.Any(f=>f.Status==FriendshipStatus.Accepted && (f.UserAId==actor && f.UserBId==u.Id || f.UserBId==actor && f.UserAId==u.Id)) &&
             !db.UserBlocks.Any(b=>b.BlockerId==actor && b.BlockedId==u.Id || b.BlockerId==u.Id && b.BlockedId==actor)))
             .Select(u=>new Person(u.Id,u.UserName??"Jogador")).ToListAsync();
