@@ -93,6 +93,15 @@ public static class DisposableFixture {
         });
 
         // What SQL holds for these people: blocks, reports, suspension, sessions (refresh tokens counted, never shown).
+        // The host has no LastActive middleware: a verifier marks disposable people as active now (online indicator).
+        group.MapPost("/active", async (List<Guid> ids, MeepleBoardDbContext db) => {
+            var recorded = (await Read()).Select(x => x.Id).ToHashSet();
+            if (ids.Any(id => !recorded.Contains(id))) return Results.BadRequest(new { message = "Only disposable people." });
+            var now = DateTime.UtcNow;
+            await db.Users.Where(u => ids.Contains(u.Id)).ExecuteUpdateAsync(s => s.SetProperty(u => u.LastActiveAt, now));
+            return Results.Ok();
+        });
+
         group.MapPost("/state", async (List<Guid> ids, MeepleBoardDbContext db) => {
             var recorded = (await Read()).Select(x => x.Id).ToHashSet();
             if (ids.Any(id => !recorded.Contains(id))) return Results.BadRequest(new { message = "Only disposable people." });

@@ -25,7 +25,7 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 - Pedido, aceitação, recusa e remoção de amizade. Ao bloquear, a amizade e os pedidos pendentes entre os dois são apagados.
 - A amizade é necessária para: convidar para sessões e campanhas, registar partidas fora de sessões, comparar estatísticas (Companhia), ver uma coleção «Só amigos» e entrar nos rankings Amigos.
 - **Privacidade da coleção:** `Public`, `FriendsOnly` ou `Private`. O preço pago nunca é devolvido a terceiros.
-- **Presença online:** `IsOnline` aparece a qualquer pessoa na pesquisa e no perfil, sem opção de a esconder (pendência: só amigos).
+- **Presença online** (`IsOnline`, atividade nos últimos minutos): só entre amigos aceites, na lista de amigos, na pesquisa e no perfil. Para desconhecidos e pedidos pendentes é sempre `false`; com bloqueio, a pessoa nem aparece.
 - Contas eliminadas e pessoas com bloqueio não aparecem na pesquisa.
 
 ## 3. Comunidade: bloqueio, denúncias, suspensão e filtro

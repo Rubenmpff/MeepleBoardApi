@@ -205,7 +205,9 @@ namespace MeepleBoard.Infra.Data.Repositories
             {
                 var relation = relations.FirstOrDefault(f => f.UserAId == u.Id || f.UserBId == u.Id);
                 return new FriendSearchProjection(u.Id, u.UserName, u.ProfilePictureUrl,
-                    relation?.Status, relation?.Id, relation?.InitiatorId, IsRecentlyActive(u.LastActiveAt));
+                    // Online only between accepted friends: never to strangers or pending requests.
+                    relation?.Status, relation?.Id, relation?.InitiatorId,
+                    relation?.Status == FriendshipStatus.Accepted && IsRecentlyActive(u.LastActiveAt));
             }).ToList();
         }
 
@@ -251,7 +253,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                     0, 0, 0, 0, 0, 0, 0,
                     Array.Empty<SharedGameProjection>(), Array.Empty<SharedGameProjection>(),
                     Array.Empty<SharedMatchProjection>(), Array.Empty<SharedSessionProjection>(),
-                    user.LibraryPrivacy.ToString(), canViewLibrary, IsRecentlyActive(user.LastActiveAt));
+                    user.LibraryPrivacy.ToString(), canViewLibrary, IsOnline: false); // online only between accepted friends
             }
 
             var sharedRows = await sharedMatchesQuery
