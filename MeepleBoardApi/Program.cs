@@ -57,12 +57,14 @@ builder.Services.Configure<JwtSettings>(options =>
         configuration["Jwt:Audience"]
         ?? "MeepleBoardAudience";
 
-    options.ExpiryHours =
+    // Access token curto (30 min por omissão); a app renova-o com o refresh token.
+    options.ExpiryMinutes =
         int.TryParse(
-            configuration["Jwt:ExpiryHours"],
-            out var expiryHours)
-            ? expiryHours
-            : 24;
+            configuration["Jwt:ExpiryMinutes"],
+            out var expiryMinutes)
+        && expiryMinutes is >= 5 and <= 120
+            ? expiryMinutes
+            : 30;
 });
 
 // ======================================================

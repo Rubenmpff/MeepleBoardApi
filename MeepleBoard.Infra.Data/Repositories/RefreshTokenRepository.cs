@@ -35,15 +35,11 @@ namespace MeepleBoard.Infra.Data.Repositories
         /// <summary>
         /// Revoga um Refresh Token específico no banco de dados.
         /// </summary>
-        public async Task InvalidateTokenAsync(string hashedToken)
-        {
-            var refreshToken = await _context.RefreshTokens.FirstOrDefaultAsync(rt => rt.HashedToken == hashedToken);
-            if (refreshToken != null)
-            {
-                refreshToken.IsRevoked = true;
-                await _context.SaveChangesAsync();
-            }
-        }
+        // One conditional UPDATE: with two simultaneous requests, only one changes the row.
+        public async Task<bool> InvalidateTokenAsync(string hashedToken)
+            => await _context.RefreshTokens
+                .Where(rt => rt.HashedToken == hashedToken && !rt.IsRevoked)
+                .ExecuteUpdateAsync(s => s.SetProperty(rt => rt.IsRevoked, true)) > 0;
 
         /// <summary>
         /// Revoga todos os Refresh Tokens válidos de um usuário (Logout Global).

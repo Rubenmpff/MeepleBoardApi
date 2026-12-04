@@ -43,7 +43,7 @@ builder.Services.AddInfrastructure(config);
 builder.Services.AddScoped<RankingRevisionInterceptor>();
 builder.Services.AddDbContext<MeepleBoardDbContext>((sp, options) => options.AddInterceptors(sp.GetRequiredService<RankingRevisionInterceptor>()));
 builder.Services.AddIdentityConfiguration(config);
-builder.Services.Configure<JwtSettings>(o => { o.Key = config["JWT_KEY"]!; o.Issuer = config["Jwt:Issuer"]!; o.Audience = config["Jwt:Audience"]!; o.ExpiryHours = 24; });
+builder.Services.Configure<JwtSettings>(o => { o.Key = config["JWT_KEY"]!; o.Issuer = config["Jwt:Issuer"]!; o.Audience = config["Jwt:Audience"]!; o.ExpiryMinutes = 30; });
 builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(o=>{

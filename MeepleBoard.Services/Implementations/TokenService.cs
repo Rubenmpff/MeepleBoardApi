@@ -145,8 +145,8 @@ namespace MeepleBoard.Services.Implementations
                         claims,
 
                     expires:
-                        DateTime.UtcNow.AddHours(
-                            _jwtSettings.ExpiryHours),
+                        DateTime.UtcNow.AddMinutes(
+                            _jwtSettings.ExpiryMinutes),
 
                     signingCredentials:
                         credentials);
@@ -285,11 +285,26 @@ namespace MeepleBoard.Services.Implementations
             // ==================================================
             //
             // O token atual deixa imediatamente de poder
-            // ser utilizado.
+            // ser utilizado. A revogação é atómica: com dois
+            // pedidos simultâneos com o mesmo token, só o
+            // primeiro renova.
 
-            await _refreshTokenRepository
-                .InvalidateTokenAsync(
-                    hashedToken);
+            if (!await _refreshTokenRepository
+                    .InvalidateTokenAsync(
+                        hashedToken))
+            {
+                _logger.LogWarning(
+                    "Refresh Token já utilizado por outro pedido.");
+
+                return new AuthenticationResultDto
+                {
+                    IsSuccess = false,
+                    Errors = new[]
+                    {
+                        "Token inválido ou expirado."
+                    }
+                };
+            }
 
             // ==================================================
             // USER

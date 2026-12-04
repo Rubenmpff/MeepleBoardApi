@@ -60,7 +60,7 @@ Não se criam interfaces, repositórios, abstrações ou pastas só para preench
 | Serviço | Configuração |
 | --- | --- |
 | SQL Server | `ConnectionStrings:DefaultConnection` |
-| JWT | `JWT_KEY` (32 ou mais caracteres), `Jwt:Issuer`, `Jwt:Audience` |
+| JWT | `JWT_KEY` (32 ou mais caracteres), `Jwt:Issuer`, `Jwt:Audience`, `Jwt:ExpiryMinutes` (30 por omissão) |
 | Email (Brevo) | `Brevo:ApiKey`, `Email:SenderEmail`, `Email:SenderName` |
 | Fotografias (Cloudinary) | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (a secção `Cloudinary:*` do appsettings não as substitui) |
 | BoardGameGeek | `Bgg:BaseUrl`, `Bgg:Token` (`Bgg__Token` em variável de ambiente), `Bgg:CatalogPageUrl`, `Bgg:CatalogLocalFilePath` |
