@@ -81,7 +81,7 @@ Em `tools/DeviceTestApi/*.cjs`, com a API DeviceTests a correr:
 | Sessões | `verify-session-writes`, `-dates`, `-required-friend`, `-invite-friends`, `-match-details`, `-campaign-reading`, `-close`, `-auto-close`, `verify-planned-game-journey` |
 | Partidas, diário e fotografias | `verify-local-photos`, `verify-photo-metadata`, `verify-journal-note`, `verify-publication-photos`, `verify-own-experience`, `verify-ratings-experiences`, `verify-durations` |
 | Estatísticas | `verify-statistics`, `verify-company`, `verify-company-context`, `verify-company-companions` |
-| Contas e comunidade | `verify-auth-recovery`, `verify-login-protection`, `verify-logout-push`, `verify-token-lifetime`, `verify-online-visibility`, `verify-logout-all`, `verify-account-flows`, `verify-account-deletion`, `verify-own-account-deletion`, `verify-community` |
+| Contas e comunidade | `verify-auth-recovery`, `verify-login-protection`, `verify-logout-push`, `verify-token-lifetime`, `verify-online-visibility`, `verify-logout-all`, `verify-offline-logout`, `verify-account-flows`, `verify-account-deletion`, `verify-own-account-deletion`, `verify-community` |
 | Rankings e cartão | `verify-friend-rankings`, `verify-world-rankings`, `verify-match-card-export` (lê PNG exportados com `image-metadata.swift`) |
 | Ferramentas | `verify-disposable` (prova a limpeza), `verify-roteiro-cleanup` |
 

@@ -446,6 +446,19 @@ namespace MeepleBoard.Services.Implementations
             return true;
         }
 
+        public async Task<Guid?> RevokeByHashAsync(string tokenHash)
+        {
+            if (string.IsNullOrWhiteSpace(tokenHash) || tokenHash.Length > 100)
+                return null;
+
+            var existingToken = await _refreshTokenRepository.GetByTokenAsync(tokenHash.Trim());
+            if (existingToken == null)
+                return null;
+
+            await _refreshTokenRepository.InvalidateTokenAsync(existingToken.HashedToken);
+            return existingToken.UserId;
+        }
+
         // ======================================================
         // REVOKE ALL USER TOKENS
         // ======================================================

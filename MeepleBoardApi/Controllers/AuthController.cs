@@ -468,6 +468,28 @@ namespace MeepleBoardApi.Controllers
         }
 
         // ======================================================
+        // LOGOUT FEITO SEM INTERNET
+        // ======================================================
+        //
+        // A app terminou a sessão sem rede e guardou só o hash do
+        // refresh token. Sem sessão: o hash não serve para renovar.
+        // Responde sempre 204, exista ou não o token.
+
+        [AllowAnonymous]
+        [HttpPost("offline-logout")]
+        public async Task<IActionResult> OfflineLogout(
+            [FromBody] OfflineLogoutDto? request,
+            [FromServices] IUserService userService,
+            CancellationToken cancellationToken)
+        {
+            var owner = await _tokenService.RevokeByHashAsync(request?.RefreshTokenHash ?? "");
+            if (owner is { } userId)
+                await userService.ClearPushTokenAsync(userId, request?.ExpoPushToken, cancellationToken);
+
+            return NoContent();
+        }
+
+        // ======================================================
         // LOGOUT ALL DEVICES
         // ======================================================
 
