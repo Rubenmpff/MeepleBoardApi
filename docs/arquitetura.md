@@ -78,7 +78,6 @@ Nenhum valor está versionado. `appsettings.json` tem as chaves vazias. `appsett
 ## Dívida técnica conhecida
 
 - **AutoMapper 14** com o aviso NU1903 (GHSA-rvv3-g6hj-g44x). Mitigado por `MaxDepth(3)` em `Game → GameDto`, com teste de regressão em `GameResources.Tests`; a 14.x não terá correção. Decisão de 2026-10-17: manter. A substituição por mapeamentos explícitos está estimada em cerca de 1,5 dias (8 mapeamentos em uso, 33 chamadas `Map` em 7 serviços e 5 no anfitrião DeviceTests, 6 projetos de teste), com testes de equivalência antes da troca e comparação byte a byte das respostas em DeviceTests.
-- `UserService.cs` e `IGameService.cs` estão em ISO-8859: um `grep` normal ignora-os (usar `grep -a`).
 - Pacotes ASP.NET Core 2.x antigos trazem `System.Security.Cryptography.Xml`/`Pkcs` vulneráveis (exposição baixa com runtime .NET 9 atualizado); o fornecedor Apple traz `IdentityModel` 7.0.3.
 - .NET 9 termina suporte a 10 de novembro de 2026.
 

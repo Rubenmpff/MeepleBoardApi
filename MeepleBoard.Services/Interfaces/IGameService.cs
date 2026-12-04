@@ -1,4 +1,4 @@
-using MeepleBoard.Domain.Entities;
+ï»¿using MeepleBoard.Domain.Entities;
 using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Mapping.Dtos;
 
@@ -12,7 +12,7 @@ public interface IGameService
 
     /// <summary>
     /// Jogos ordenados pela nota interna do MeepleBoard
-    /// (média das avaliações dos jogadores).
+    /// (mÃ©dia das avaliaÃ§Ãµes dos jogadores).
     /// </summary>
     Task<PagedResponse<GameDto>> GetRankingsAsync(
         int pageIndex,
@@ -21,7 +21,7 @@ public interface IGameService
 
     /// <summary>
     /// Jogos ordenados por "meepleboard" (nota interna)
-    /// ou "bgg" (nota média do BGG).
+    /// ou "bgg" (nota mÃ©dia do BGG).
     /// </summary>
     Task<PagedResponse<GameDto>> GetRankingsAsync(
         int pageIndex,
@@ -30,8 +30,8 @@ public interface IGameService
         CancellationToken ct = default);
 
     /// <summary>
-    /// Ranking pessoal: só os jogos que o utilizador avaliou,
-    /// pela média das suas próprias notas.
+    /// Ranking pessoal: sÃ³ os jogos que o utilizador avaliou,
+    /// pela mÃ©dia das suas prÃ³prias notas.
     /// </summary>
     Task<PagedResponse<GameDto>> GetPersonalRankingsAsync(
         Guid userId,
@@ -40,8 +40,8 @@ public interface IGameService
         CancellationToken ct = default);
 
     /// <summary>
-    /// Recalcula o MeepleBoardScore de todos os jogos a partir das avaliações
-    /// já existentes no diário.
+    /// Recalcula o MeepleBoardScore de todos os jogos a partir das avaliaÃ§Ãµes
+    /// jÃ¡ existentes no diÃ¡rio.
     /// </summary>
     Task<int> RecomputeAllMeepleBoardScoresAsync(
         CancellationToken ct = default);
@@ -64,15 +64,15 @@ public interface IGameService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Pesquisa sugestões combinando jogos locais e GameSearchCatalog.
+    /// Pesquisa sugestÃµes combinando jogos locais e GameSearchCatalog.
     ///
-    /// A filtragem e ordenação devem acontecer antes da paginação para que
-    /// infinite scroll, filtros e ordenação sejam consistentes em todas as páginas.
+    /// A filtragem e ordenaÃ§Ã£o devem acontecer antes da paginaÃ§Ã£o para que
+    /// infinite scroll, filtros e ordenaÃ§Ã£o sejam consistentes em todas as pÃ¡ginas.
     ///
     /// isExpansion:
-    /// - null  = jogos base + expansões;
+    /// - null  = jogos base + expansÃµes;
     /// - false = apenas jogos base;
-    /// - true  = apenas expansões.
+    /// - true  = apenas expansÃµes.
     ///
     /// sort:
     /// - relevance
@@ -104,14 +104,14 @@ public interface IGameService
         Guid baseGameId,
         CancellationToken cancellationToken = default);
 
-    // Garante que o jogo existe na BD com dados mínimos (sem Description).
-    // Usado por MatchService e UserGameLibraryService em interações reais.
-    // Pesquisas NUNCA chamam este método.
+    // Garante que o jogo existe na BD com dados mÃ­nimos (sem Description).
+    // Usado por MatchService e UserGameLibraryService em interaÃ§Ãµes reais.
+    // Pesquisas NUNCA chamam este mÃ©todo.
     Task<Game> GetOrCreateMinimalGameAsync(
         int bggId,
         CancellationToken ct = default);
 
-    // Importações
+    // ImportaÃ§Ãµes
     Task<GameDto?> GetOrImportByNameAsync(
         string name,
         CancellationToken cancellationToken = default);
@@ -124,7 +124,7 @@ public interface IGameService
         GameDto game,
         CancellationToken cancellationToken = default);
 
-    // Existência
+    // ExistÃªncia
     Task<bool> ExistsByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default);
@@ -150,7 +150,7 @@ public interface IGameService
         Guid gameId,
         CancellationToken cancellationToken = default);
 
-    // Estatísticas
+    // EstatÃ­sticas
     Task<IReadOnlyList<GameDto>> GetRecentlyPlayedAsync(
         int limit,
         CancellationToken cancellationToken = default);
@@ -159,7 +159,7 @@ public interface IGameService
         int limit,
         CancellationToken cancellationToken = default);
 
-    // Moderação
+    // ModeraÃ§Ã£o
     Task<IReadOnlyList<GameDto>> GetPendingApprovalAsync(
         CancellationToken cancellationToken = default);
 }
