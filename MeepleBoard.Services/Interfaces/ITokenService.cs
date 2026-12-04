@@ -21,6 +21,11 @@ namespace MeepleBoard.Services.Interfaces
         Task<bool> RevokeTokenAsync(string refreshToken);
 
         /// <summary>
+        /// Revoga um Refresh Token só se pertencer ao utilizador indicado (terminar sessão neste dispositivo).
+        /// </summary>
+        Task<bool> RevokeTokenForUserAsync(string refreshToken, Guid userId);
+
+        /// <summary>
         /// Revoga todos os Refresh Tokens de um usuário (Logout Global).
         /// </summary>
         Task<bool> RevokeAllTokensForUserAsync(Guid userId);

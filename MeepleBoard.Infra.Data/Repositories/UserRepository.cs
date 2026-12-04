@@ -147,6 +147,16 @@ namespace MeepleBoard.Infra.Data.Repositories
         public Task<bool> IsActiveAsync(Guid userId, CancellationToken cancellationToken = default)
             => _context.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.DeletedAt == null, cancellationToken);
 
+        public Task<int> ReleaseExpoPushTokenAsync(string token, Guid keepUserId, CancellationToken cancellationToken = default)
+            => _context.Users.Where(u => u.ExpoPushToken == token && u.Id != keepUserId)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.ExpoPushToken, (string?)null), cancellationToken);
+
+        public Task<int> ClearExpoPushTokenAsync(Guid userId, string? token, CancellationToken cancellationToken = default)
+            => string.IsNullOrWhiteSpace(token)
+                ? Task.FromResult(0)
+                : _context.Users.Where(u => u.Id == userId && u.ExpoPushToken == token.Trim())
+                    .ExecuteUpdateAsync(s => s.SetProperty(u => u.ExpoPushToken, (string?)null), cancellationToken);
+
         public async Task<bool> CanUseAccessTokenAsync(Guid userId, DateTime issuedAtUtc, CancellationToken cancellationToken = default)
         {
             var now = DateTime.UtcNow;

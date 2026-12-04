@@ -430,8 +430,21 @@ namespace MeepleBoardApi.Controllers
 
         [Authorize]
         [HttpPost("logout")]
-        public IActionResult Logout()
+        public async Task<IActionResult> Logout(
+            [FromBody] LogoutRequestDto? request,
+            [FromServices] IUserService userService,
+            CancellationToken cancellationToken)
         {
+            // Terminar sessão neste dispositivo: revoga o refresh token dele (só se for desta conta)
+            // e retira o token de push se ainda for o deste dispositivo. Responde igual em qualquer caso.
+            if (Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId))
+            {
+                if (!string.IsNullOrWhiteSpace(request?.RefreshToken))
+                    await _tokenService.RevokeTokenForUserAsync(request.RefreshToken, userId);
+
+                await userService.ClearPushTokenAsync(userId, request?.ExpoPushToken, cancellationToken);
+            }
+
             Response.Cookies.Delete(
                 "refreshToken");
 

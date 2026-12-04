@@ -104,7 +104,8 @@ public static class DisposableFixture {
                 photoReports = await db.PhotoReports.AsNoTracking().Where(r => ids.Contains(r.ReporterId))
                     .Select(r => new { r.ReporterId, r.JournalEntryId, r.Reason, open = r.ResolvedAt == null, r.Outcome }).ToListAsync(),
                 users = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).Select(u => new { u.Id, u.SuspendedAt, u.SuspendedUntil, u.SuspensionReason,
-                    u.SuspensionLiftedAt, u.TokensRevokedAt, refreshTokens = db.RefreshTokens.Count(t => t.UserId == u.Id) }).ToListAsync(),
+                    u.SuspensionLiftedAt, u.TokensRevokedAt, refreshTokens = db.RefreshTokens.Count(t => t.UserId == u.Id),
+                    activeRefreshTokens = db.RefreshTokens.Count(t => t.UserId == u.Id && !t.IsRevoked), hasPushToken = u.ExpoPushToken != null }).ToListAsync(),
             });
         });
 

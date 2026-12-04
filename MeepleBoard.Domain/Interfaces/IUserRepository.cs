@@ -57,6 +57,12 @@ namespace MeepleBoard.Domain.Interfaces
 
         /// <summary>Whether the account exists and was not deleted: checked on every authenticated request.</summary>
         Task<bool> IsActiveAsync(Guid userId, CancellationToken cancellationToken = default);
+
+        /// <summary>Removes this push token from every account except <paramref name="keepUserId"/> (one device, one account).</summary>
+        Task<int> ReleaseExpoPushTokenAsync(string token, Guid keepUserId, CancellationToken cancellationToken = default);
+
+        /// <summary>Clears the account's push token only if it is still <paramref name="token"/>.</summary>
+        Task<int> ClearExpoPushTokenAsync(Guid userId, string? token, CancellationToken cancellationToken = default);
         /// <summary>
         /// An access token is accepted only for an account that exists, is not deleted nor suspended, and was issued after
         /// the account's last token revocation (a suspension): earlier tokens never work again, even after it ends.

@@ -170,12 +170,21 @@ namespace MeepleBoard.Services.Implementations
             var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
             if (user == null) throw new KeyNotFoundException("Utilizador não encontrado.");
 
+            // Um dispositivo, uma conta: mais ninguem recebe as notificacoes deste dispositivo.
+            await _userRepository.ReleaseExpoPushTokenAsync(expoPushToken.Trim(), userId, cancellationToken);
+
             // Só guarda se o token mudou
             user.SetExpoPushToken(expoPushToken);
 
             await _userRepository.UpdateAsync(user, cancellationToken);
             await _userRepository.CommitAsync(cancellationToken);
         }
+
+        /// <summary>
+        /// Terminar sessao: retira o token de push so se ainda for o deste dispositivo.
+        /// </summary>
+        public Task ClearPushTokenAsync(Guid userId, string? expoPushToken, CancellationToken cancellationToken = default)
+            => _userRepository.ClearExpoPushTokenAsync(userId, expoPushToken, cancellationToken);
 
         public async Task<UserDto> GetUserStatisticsAsync(Guid userId, CancellationToken cancellationToken = default)
         {

@@ -409,6 +409,28 @@ namespace MeepleBoard.Services.Implementations
             return true;
         }
 
+        /// <summary>
+        /// Revoga um Refresh Token só se pertencer ao utilizador.
+        /// O token de outra conta nunca é revogado por este caminho.
+        /// </summary>
+        public async Task<bool>
+            RevokeTokenForUserAsync(
+                string refreshToken,
+                Guid userId)
+        {
+            if (string.IsNullOrWhiteSpace(refreshToken))
+                return false;
+
+            var hashedToken = HashToken(refreshToken);
+            var existingToken = await _refreshTokenRepository.GetByTokenAsync(hashedToken);
+
+            if (existingToken == null || existingToken.IsRevoked || existingToken.UserId != userId)
+                return false;
+
+            await _refreshTokenRepository.InvalidateTokenAsync(hashedToken);
+            return true;
+        }
+
         // ======================================================
         // REVOKE ALL USER TOKENS
         // ======================================================
