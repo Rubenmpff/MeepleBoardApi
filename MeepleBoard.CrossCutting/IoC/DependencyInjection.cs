@@ -281,6 +281,8 @@ namespace MeepleBoard.CrossCutting.IoC
             services.AddScoped<SessionCleanupJob>();
             services.AddScoped<SessionAutoCloseJob>();
             services.AddScoped<PhotoDeletionJob>();
+            services.AddScoped<GameImageRefreshJob>();
+            services.AddSingleton<GameImageRefreshRequests>();
 
             services.AddScoped<MatchCleanupJob>();
 

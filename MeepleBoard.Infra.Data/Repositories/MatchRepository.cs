@@ -30,7 +30,7 @@ namespace MeepleBoard.Infra.Data.Repositories
 
         // ── Projecção: última partida do utilizador ───────────────────────────
         // Devolve tuplo simples — repositório não conhece DTOs (arquitectura limpa)
-        public async Task<(string Name, string Date, string Winner, string? ImageUrl, string? GameMode, string? Result, List<string> WinnerNames)?> GetLastMatchProjectionForUserAsync(
+        public async Task<(Guid? GameId, string Name, string Date, string Winner, string? ImageUrl, string? GameMode, string? Result, List<string> WinnerNames)?> GetLastMatchProjectionForUserAsync(
             Guid userId, CancellationToken cancellationToken = default)
         {
             var result = await _context.Matches
@@ -38,6 +38,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .OrderByDescending(m => m.MatchDate)
                 .Select(m => new
                 {
+                    GameId = m.Game != null ? (Guid?)m.Game.Id : null,
                     Name = m.Game != null ? m.Game.Name : "Desconhecido",
                     Date = m.MatchDate.ToString("yyyy-MM-dd"),
                     Winner = m.Winner != null ? m.Winner.UserName ?? "" : "",
@@ -49,7 +50,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (result == null) return null;
-            return (result.Name, result.Date, result.Winner, result.ImageUrl, result.GameMode, result.Result, result.WinnerNames);
+            return (result.GameId, result.Name, result.Date, result.Winner, result.ImageUrl, result.GameMode, result.Result, result.WinnerNames);
         }
 
         // ── Projecção: partidas pendentes de avaliação ────────────────────────

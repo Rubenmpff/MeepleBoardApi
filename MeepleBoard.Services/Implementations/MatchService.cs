@@ -1,15 +1,19 @@
 ﻿using AutoMapper;
+using Hangfire;
 using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Enums;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Interfaces;
+using MeepleBoard.Services.Job;
 using MeepleBoard.Services.Mapping.Dtos;
 
 namespace MeepleBoard.Services.Implementations
 {
     public class MatchService : IMatchService
     {
+        private readonly IBackgroundJobClient? _backgroundJobs;
+        private readonly GameImageRefreshRequests _imageRequests;
         private readonly IMatchRepository _matchRepository;
         private readonly IMatchPlayerRepository _matchPlayerRepository;
         private readonly IGameSessionRepository _gameSessionRepository;
@@ -37,8 +41,12 @@ namespace MeepleBoard.Services.Implementations
             INotificationService notificationService,
             IMapper mapper,
             IFriendshipRepository friendships,
-            ICommunityRepository community)
+            ICommunityRepository community,
+            IBackgroundJobClient? backgroundJobs = null,
+            GameImageRefreshRequests? imageRequests = null)
         {
+            _backgroundJobs = backgroundJobs;
+            _imageRequests = imageRequests ?? new GameImageRefreshRequests();
             _friendships = friendships;
             _community = community;
             _matchRepository = matchRepository;
@@ -73,7 +81,7 @@ namespace MeepleBoard.Services.Implementations
         }
 
         // ✅ Usa projecção directa — 1 linha SQL, sem carregar entidades
-        // ✅ Se imagem vazia, actualiza em background via BGG sem bloquear resposta
+        // ✅ Sem capa, pede-a ao BGG numa tarefa do Hangfire (GameImageRefreshJob), no máximo uma vez a cada 6 h por jogo
         public async Task<LastMatchDto?> GetLastMatchForUserAsync(Guid userId)
         {
             var result = await _matchRepository.GetLastMatchProjectionForUserAsync(userId, CancellationToken.None);
@@ -81,31 +89,17 @@ namespace MeepleBoard.Services.Implementations
 
             var imageUrl = result.Value.ImageUrl;
 
-            // Se não tem imagem, vai ao BGG buscar em background
-            if (string.IsNullOrWhiteSpace(imageUrl))
+            if (string.IsNullOrWhiteSpace(imageUrl) && result.Value.GameId is { } gameId
+                && _backgroundJobs != null && _imageRequests.TryClaim(gameId))
             {
-                _ = Task.Run(async () =>
+                try
                 {
-                    try
-                    {
-                        var game = await _gameRepository.GetByNameAsync(result.Value.Name, CancellationToken.None);
-                        if (game?.BGGId != null)
-                        {
-                            var bggGame = await _bggService.GetGameByIdAsync(
-                                game.BGGId.Value.ToString(), CancellationToken.None);
-                            if (!string.IsNullOrWhiteSpace(bggGame?.ImageUrl))
-                            {
-                                game.UpdateBggStats(null, bggGame.ImageUrl, null, null);
-                                await _gameRepository.UpdateAsync(game, CancellationToken.None);
-                                await _gameRepository.CommitAsync(CancellationToken.None);
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        // Silencioso — não bloqueia a resposta ao utilizador
-                    }
-                });
+                    _backgroundJobs.Enqueue<GameImageRefreshJob>(job => job.ExecuteAsync(gameId));
+                }
+                catch (Exception)
+                {
+                    // A fila indisponível nunca impede a resposta; o pedido volta a ser possível depois do intervalo.
+                }
             }
 
             return new LastMatchDto

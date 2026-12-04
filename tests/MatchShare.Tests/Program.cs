@@ -84,6 +84,30 @@ await Check("a match removed from the complete history never receives a fabricat
     history.Remove(target);
     try { await service.GetShareCardAsync(target.Id, user, true); throw new Exception("Expected unavailable history"); } catch (KeyNotFoundException) { }
 });
+// SEG07: a missing cover is asked for through a Hangfire job, once per game per cooldown, never with Task.Run.
+await Check("last match without a cover: one GameImageRefreshJob per game, a full queue never breaks the answer", async () => {
+    var coverless = Guid.NewGuid(); var withCover = Guid.NewGuid(); var enqueued = new List<string>(); var queueDown = false;
+    var lastRepository = Stub.Create<IMatchRepository>((m, args) => m.Name == "GetLastMatchProjectionForUserAsync"
+        ? Task.FromResult<(Guid?, string, string, string, string?, string?, string?, List<string>)?>(
+            (Guid)args![0]! == user ? (coverless, "Sem capa", "2026-12-04", "", null, null, null, new List<string>())
+                                    : (withCover, "Com capa", "2026-12-04", "", "https://img", null, null, new List<string>()))
+        : throw new Exception("Unexpected: " + m.Name));
+    var jobs = Stub.Create<Hangfire.IBackgroundJobClient>((m, args) => {
+        if (queueDown) throw new Exception("queue unavailable");
+        var job = (Hangfire.Common.Job)args![0]!; enqueued.Add(job.Type.Name + ":" + job.Args[0]); return "job"; });
+    var now = new DateTime(2026, 12, 4, 12, 0, 0, DateTimeKind.Utc);
+    var requests = new MeepleBoard.Services.Job.GameImageRefreshRequests(() => now);
+    var last = new MatchService(lastRepository, Unused<IMatchPlayerRepository>(), Unused<IGameSessionRepository>(),
+        Unused<IGameSessionPlayerRepository>(), Unused<IUserRepository>(), Unused<IGameRepository>(), Unused<ICampaignRepository>(),
+        Unused<IBGGService>(), Unused<IGameService>(), Unused<INotificationService>(), Unused<IMapper>(), Unused<IFriendshipRepository>(), Unused<ICommunityRepository>(),
+        jobs, requests);
+    for (var i = 0; i < 3; i++) Assert((await last.GetLastMatchForUserAsync(user))!.Name == "Sem capa");
+    Assert(enqueued.SequenceEqual(new[] { "GameImageRefreshJob:" + coverless }), "one job for the coverless game, not one per request");
+    await last.GetLastMatchForUserAsync(other);
+    Assert(enqueued.Count == 1, "a game with a cover asks nothing");
+    now += MeepleBoard.Services.Job.GameImageRefreshRequests.Cooldown; queueDown = true;
+    Assert((await last.GetLastMatchForUserAsync(user))!.Name == "Sem capa", "the answer arrives even with the queue down");
+});
 Console.WriteLine($"{passed} match share checks passed.");
 public class Stub : DispatchProxy {
     public Func<MethodInfo, object?[]?, object?> Handler = null!;
