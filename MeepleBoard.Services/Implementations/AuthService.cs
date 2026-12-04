@@ -19,6 +19,7 @@ namespace MeepleBoard.Services.Implementations
         private readonly ILogger<AuthService> _logger;
         private readonly IEmailResendLogRepository _emailResendLogRepository;
         private readonly IMapper _mapper;
+        private readonly EmailRequestThrottle _throttle;
 
 
         // Limites para envio de emails de confirmação/redefinição
@@ -28,13 +29,21 @@ namespace MeepleBoard.Services.Implementations
         private const string ConfirmationReason = "confirmation";
         private const string ResetReason = "reset";
 
+        // Password recovery and confirmation resends answer the same way whether or not the address has an account
+        // (or a confirmed one): the same code and text, or the same «too many requests». Real failures still fail.
+        public const string EmailRequestAcceptedCode = "email_request_accepted";
+        public const string TooManyRequestsCode = "too_many_requests";
+        private const string EmailRequestAcceptedMessage = "If this address can receive the email, it is on its way.";
+        private const string TooManyRequestsMessage = "Too many requests for this address. Please try again later.";
+
         public AuthService(
             UserManager<User> userManager,
             IEmailService emailService,
             ITokenService tokenService,
             ILogger<AuthService> logger,
             IEmailResendLogRepository emailResendLogRepository,
-            IMapper mapper)
+            IMapper mapper,
+            EmailRequestThrottle throttle)
         {
             _userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
             _emailService = emailService ?? throw new ArgumentNullException(nameof(emailService));
@@ -42,6 +51,7 @@ namespace MeepleBoard.Services.Implementations
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _emailResendLogRepository = emailResendLogRepository;
             _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
+            _throttle = throttle ?? throw new ArgumentNullException(nameof(throttle));
         }
 
         // Registo de novo utilizador
@@ -153,25 +163,18 @@ namespace MeepleBoard.Services.Implementations
             if (string.IsNullOrWhiteSpace(forgotPasswordDto.Email))
                 return AuthenticationFailed("Email is required.");
 
-            var user = await _userManager.FindByEmailAsync(forgotPasswordDto.Email);
-            if (user == null)
-                return AuthenticationFailed("User not found.");
+            if (!_throttle.TryAcquire(ResetReason, forgotPasswordDto.Email))
+                return TooManyRequests();
 
-            if (!user.EmailConfirmed)
-                return AuthenticationFailed("Please confirm your email before requesting a password reset.");
+            // No account, or one not confirmed yet: nothing is sent, and the answer is the same as when it is.
+            var user = await _userManager.FindByEmailAsync(forgotPasswordDto.Email);
+            if (user == null || !user.EmailConfirmed)
+                return EmailRequestAccepted();
 
             var userId = user.Id;
 
-            var resendCount = await _emailResendLogRepository.CountResendsTodayAsync(userId, ResetReason);
-            if (resendCount >= DailyLimit)
-                return AuthenticationFailed("You’ve reached the daily limit for password reset requests. Please try again tomorrow.");
-
-            var lastSent = await _emailResendLogRepository.GetLastResendTimeAsync(userId, ResetReason);
-            if (lastSent.HasValue && DateTime.UtcNow - lastSent.Value < ResendCooldown)
-            {
-                var waitTime = (int)(ResendCooldown - (DateTime.UtcNow - lastSent.Value)).TotalSeconds;
-                return AuthenticationFailed($"Please wait {waitTime} seconds before requesting again.");
-            }
+            if (await AccountLimitReachedAsync(userId, ResetReason))
+                return TooManyRequests();
 
             var token = await _userManager.GeneratePasswordResetTokenAsync(user);
             var email = user.Email ?? throw new InvalidOperationException("User email cannot be null.");
@@ -187,7 +190,7 @@ namespace MeepleBoard.Services.Implementations
                 SentAt = DateTime.UtcNow
             });
 
-            return AuthenticationSuccess("Password reset link sent. Please check your inbox.");
+            return EmailRequestAccepted();
         }
 
         // Redefinir palavra-passe através de token
@@ -231,24 +234,18 @@ namespace MeepleBoard.Services.Implementations
             if (string.IsNullOrWhiteSpace(email))
                 return AuthenticationFailed("Email is required.");
 
-            var user = await _userManager.FindByEmailAsync(email);
-            if (user == null)
-                return AuthenticationFailed("User not found.");
+            if (!_throttle.TryAcquire(ConfirmationReason, email))
+                return TooManyRequests();
 
-            if (user.EmailConfirmed)
-                return AuthenticationFailed("This email has already been confirmed.");
+            // No account, or one already confirmed: nothing is sent, and the answer is the same as when it is.
+            var user = await _userManager.FindByEmailAsync(email);
+            if (user == null || user.EmailConfirmed)
+                return EmailRequestAccepted();
 
             var userId = user.Id;
-            var resendCount = await _emailResendLogRepository.CountResendsTodayAsync(userId, ConfirmationReason);
-            if (resendCount >= DailyLimit)
-                return AuthenticationFailed("Daily resend limit reached. Please try again tomorrow.");
 
-            var lastSent = await _emailResendLogRepository.GetLastResendTimeAsync(userId, ConfirmationReason);
-            if (lastSent.HasValue && DateTime.UtcNow - lastSent.Value < ResendCooldown)
-            {
-                var waitTime = (int)(ResendCooldown - (DateTime.UtcNow - lastSent.Value)).TotalSeconds;
-                return AuthenticationFailed($"Please wait {waitTime} seconds before trying again.");
-            }
+            if (await AccountLimitReachedAsync(userId, ConfirmationReason))
+                return TooManyRequests();
 
             var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
             var link = GenerateConfirmationLink(user.Email!, token, isMobile);
@@ -261,7 +258,7 @@ namespace MeepleBoard.Services.Implementations
                 SentAt = DateTime.UtcNow
             });
 
-            return AuthenticationSuccess("Confirmation email resent.");
+            return EmailRequestAccepted();
         }
 
         // Login externo (ex: Google, Facebook)
@@ -303,6 +300,21 @@ namespace MeepleBoard.Services.Implementations
 
             return $"{baseUrl}?email={Uri.EscapeDataString(email)}&token={Uri.EscapeDataString(token)}";
         }
+
+        // The per-account limits kept in EmailResendLogs (they survive restarts, unlike the per-address throttle).
+        private async Task<bool> AccountLimitReachedAsync(Guid userId, string reason)
+        {
+            if (await _emailResendLogRepository.CountResendsTodayAsync(userId, reason) >= DailyLimit)
+                return true;
+            var lastSent = await _emailResendLogRepository.GetLastResendTimeAsync(userId, reason);
+            return lastSent.HasValue && DateTime.UtcNow - lastSent.Value < ResendCooldown;
+        }
+
+        private static AuthenticationResultDto EmailRequestAccepted() =>
+            new() { IsSuccess = true, Message = EmailRequestAcceptedMessage, Code = EmailRequestAcceptedCode };
+
+        private static AuthenticationResultDto TooManyRequests() =>
+            new() { IsSuccess = false, Message = TooManyRequestsMessage, Code = TooManyRequestsCode };
 
         // Construção de objeto de sucesso na autenticação
         private static AuthenticationResultDto AuthenticationSuccess(string message, string? token = null, string? refreshToken = null, UserDto? user = null) =>

@@ -183,6 +183,9 @@ namespace MeepleBoard.CrossCutting.IoC
                 IAuthService,
                 AuthService>();
 
+            // Per-address limits for recovery and confirmation emails, shared by every request.
+            services.AddSingleton<EmailRequestThrottle>();
+
             services.AddScoped<
                 ITokenService,
                 TokenService>();

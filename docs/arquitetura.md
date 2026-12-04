@@ -90,6 +90,6 @@ Cada projeto em `tests/` é um executável próprio (não usar `dotnet test`):
 dotnet run --project tests/Authorization.Tests --no-launch-profile
 ```
 
-Projetos: `Accounts`, `Authorization`, `Campaigns`, `Community`, `Experiences`, `FriendRankings`, `GameDurations`, `GameResources`, `Library`, `MatchShare`, `Photos`, `PlayerScores`, `Sessions`. Correm em Kestrel num porto efémero, com serviços reais, repositórios em memória e serviços externos simulados; não leem segredos nem abrem SQL. As verificações com SQL real são os verificadores do DeviceTests.
+Projetos: `Accounts`, `AuthRecovery`, `Authorization`, `Campaigns`, `Community`, `Experiences`, `FriendRankings`, `GameDurations`, `GameResources`, `Library`, `MatchShare`, `Photos`, `PlayerScores`, `Sessions`. Correm em Kestrel num porto efémero, com serviços reais, repositórios em memória e serviços externos simulados; não leem segredos nem abrem SQL. As verificações com SQL real são os verificadores do DeviceTests.
 
 A CI (`.github/workflows/deploy-meepleboard-api-qa.yml`) compila e publica sem correr testes (pendência).

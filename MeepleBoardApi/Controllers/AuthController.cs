@@ -1,5 +1,6 @@
 ﻿using MeepleBoard.Domain.Entities;
 using MeepleBoard.Services.DTOs;
+using MeepleBoard.Services.Implementations;
 using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Mapping.Dtos;
 using Microsoft.AspNetCore.Authorization;
@@ -240,15 +241,7 @@ namespace MeepleBoardApi.Controllers
                 await _authService.ForgotPasswordAsync(
                     forgotPasswordDto);
 
-            if (!result.IsSuccess)
-            {
-                return BadRequest(result);
-            }
-
-            return Ok(new
-            {
-                Message = result.Message
-            });
+            return EmailRequestResult(result);
         }
 
         // ======================================================
@@ -301,6 +294,19 @@ namespace MeepleBoardApi.Controllers
                         dto.Email,
                         dto.IsMobile);
 
+            return EmailRequestResult(result);
+        }
+
+        // Recovery and resend: the same status and body whether or not the address has an account.
+        private IActionResult EmailRequestResult(AuthenticationResultDto result)
+        {
+            if (result.Code == AuthService.TooManyRequestsCode)
+            {
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    new { result.Message, result.Code });
+            }
+
             if (!result.IsSuccess)
             {
                 return BadRequest(result);
@@ -308,7 +314,8 @@ namespace MeepleBoardApi.Controllers
 
             return Ok(new
             {
-                Message = result.Message
+                result.Message,
+                result.Code
             });
         }
 
