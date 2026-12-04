@@ -77,7 +77,7 @@ Em `tools/DeviceTestApi/*.cjs`, com a API DeviceTests a correr:
 
 | Área | Verificadores |
 | --- | --- |
-| Catálogo e biblioteca | `verify-catalog-search`, `verify-library-statuses`, `verify-game-page`, `verify-game-friends`, `verify-game-resources` |
+| Catálogo e biblioteca | `verify-catalog-search`, `verify-game-paging`, `verify-library-statuses`, `verify-game-page`, `verify-game-friends`, `verify-game-resources` |
 | Sessões | `verify-session-writes`, `-dates`, `-required-friend`, `-invite-friends`, `-match-details`, `-campaign-reading`, `-close`, `-auto-close`, `verify-planned-game-journey` |
 | Partidas, diário e fotografias | `verify-local-photos`, `verify-photo-metadata`, `verify-journal-note`, `verify-publication-photos`, `verify-own-experience`, `verify-ratings-experiences`, `verify-durations` |
 | Estatísticas | `verify-statistics`, `verify-company`, `verify-company-context`, `verify-company-companions` |

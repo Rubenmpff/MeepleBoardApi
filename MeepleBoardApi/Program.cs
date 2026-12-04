@@ -487,10 +487,12 @@ if (isDevelopment || isQa)
 }
 
 // ======================================================
-// RENOVAÇÃO AUTOMÁTICA DO TOKEN + LAST ACTIVE
+// LAST ACTIVE
 // ======================================================
 //
-// Estes middlewares só são aplicados aos endpoints
+// A renovação do token é feita pela app em POST /auth/refresh-token.
+//
+// Este middleware só é aplicado aos endpoints
 // que começam por /MeepleBoard.
 //
 // Assim não interferem com:
@@ -506,33 +508,6 @@ app.UseWhen(
             "/MeepleBoard"),
     branch =>
     {
-        // --------------------------------------------------
-        // RENOVAÇÃO AUTOMÁTICA DO TOKEN
-        // --------------------------------------------------
-
-        branch.Use(async (context, next) =>
-        {
-            using var scope =
-                app.Services.CreateScope();
-
-            var tokenService =
-                scope.ServiceProvider
-                    .GetRequiredService<ITokenService>();
-
-            var logger =
-                scope.ServiceProvider
-                    .GetRequiredService<
-                        ILogger<TokenAutoRefreshMiddleware>>();
-
-            var tokenMiddleware =
-                new TokenAutoRefreshMiddleware(
-                    next,
-                    tokenService,
-                    logger);
-
-            await tokenMiddleware.InvokeAsync(context);
-        });
-
         // --------------------------------------------------
         // ÚLTIMA ATIVIDADE DO UTILIZADOR
         // --------------------------------------------------

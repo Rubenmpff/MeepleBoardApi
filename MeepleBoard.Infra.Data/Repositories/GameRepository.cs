@@ -123,6 +123,9 @@ namespace MeepleBoard.Infra.Data.Repositories
             return await query.ToListAsync(cancellationToken);
         }
 
+        public Task<int> CountAsync(CancellationToken cancellationToken = default)
+            => _context.Games.CountAsync(cancellationToken);
+
         public async Task<IReadOnlyList<Game>> GetPendingApprovalAsync(CancellationToken cancellationToken = default)
         {
             return await _context.Games

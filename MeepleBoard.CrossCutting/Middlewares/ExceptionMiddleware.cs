@@ -22,9 +22,15 @@ namespace MeepleBoard.CrossCutting.Middlewares
             {
                 await _next(context);
             }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                // O cliente fechou a ligação: não é um erro do servidor e já não há a quem responder.
+            }
             catch (Exception ex)
             {
-                _logger.LogError($"Erro interno: {ex}");
+                _logger.LogError(ex, "Erro interno em {Method} {Path}", context.Request.Method, context.Request.Path);
+                // Depois de a resposta começar, já não se pode trocar por outra.
+                if (context.Response.HasStarted) throw;
                 await HandleExceptionAsync(context, ex);
             }
         }

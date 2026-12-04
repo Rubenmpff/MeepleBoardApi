@@ -54,7 +54,7 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 ## 4. Catálogo, jogos e BoardGameGeek
 
 - Leituras do catálogo são públicas (`GET /game`, rankings, sugestões, ficha). Criar um jogo é só para administradores (fica aprovado). Pesquisa que importa do BGG, `POST /game/import/{bggId}` e o `BGGController` exigem conta.
-- `GET /game` anónimo carrega a tabela inteira para contar e não limita `pageSize` (pendência).
+- Listas públicas do catálogo (`GET /game` e `GET /game/rankings`): páginas de 1 a 50 jogos (por omissão 10; a app usa 20 nos rankings) e índice limitado; o total é contado em SQL, sem carregar o catálogo.
 - **Ficha BGG** (`Game.SetBggSheet`): `MinPlayTime`, `MaxPlayTime`, `MinAge` e `AverageWeight` (1–5, duas casas). Zero ou fora do intervalo é «sem dado»; sem mínimo nem máximo usa `playingtime`; mínimo e máximo trocados são corrigidos. Atualizada na importação e pelo `BGGSyncJob`.
 - **Expansões:** ligadas por `BaseGameId`; o detalhe do jogo base devolve-as.
 - **Atribuição BGG:** logótipo «Powered by BGG» legível e ligado ao BoardGameGeek junto dos dados; avaliação BGG sempre separada da MeepleBoard; descrições mostradas sem alteração nem tradução («Texto original do BoardGameGeek, sem tradução»); proibido usar os dados para treinar IA. Uso da XML API aprovado pelo BGG por email de 11/02/2026; dúvidas sobre monetização e importação do catálogo estão nas pendências.

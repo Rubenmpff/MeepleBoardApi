@@ -175,16 +175,22 @@ namespace MeepleBoard.Services.Implementations
         }
 
 
+        // Public lists: pages of 1 to 50 games and a bounded index, so no request reads the whole catalogue.
+        public const int MaxPageSize = 50;
+        private const int MaxPageIndex = 10_000;
+
+        private static (int Index, int Size) Page(int pageIndex, int pageSize) =>
+            (Math.Clamp(pageIndex, 0, MaxPageIndex), Math.Clamp(pageSize, 1, MaxPageSize));
+
         public async Task<PagedResponse<GameDto>> GetAllAsync(
             int pageIndex,
             int pageSize,
             CancellationToken ct = default)
         {
-            var totalGames =
-                await _gameRepository.GetAllAsync(
-                    0,
-                    int.MaxValue,
-                    ct);
+            (pageIndex, pageSize) = Page(pageIndex, pageSize);
+
+            var total =
+                await _gameRepository.CountAsync(ct);
 
             var pagedGames =
                 await _gameRepository.GetAllAsync(
@@ -194,7 +200,7 @@ namespace MeepleBoard.Services.Implementations
 
             return new PagedResponse<GameDto>(
                 _mapper.Map<IReadOnlyList<GameDto>>(pagedGames),
-                totalGames.Count,
+                total,
                 pageSize,
                 pageIndex);
         }
@@ -244,6 +250,8 @@ namespace MeepleBoard.Services.Implementations
             string source,
             CancellationToken ct = default)
         {
+            (pageIndex, pageSize) = Page(pageIndex, pageSize);
+
             var (items, total) =
                 source == "bgg"
                     ? await _gameRepository.GetRankedByBggRatingAsync(

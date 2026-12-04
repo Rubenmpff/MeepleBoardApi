@@ -4,6 +4,9 @@ namespace MeepleBoard.Domain.Interfaces
 {
     public interface IGameRepository
     {
+        /// <summary>Number of games in the catalogue, counted in SQL.</summary>
+        Task<int> CountAsync(CancellationToken cancellationToken = default);
+
         // 🔹 CRUD básico
         Task<Game?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
