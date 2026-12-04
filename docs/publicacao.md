@@ -69,10 +69,10 @@ Depois, rever o script com os mesmos critérios da tabela abaixo e confirmar que
 2. Registar o ponto de retorno: o commit publicado no QA e a hora UTC antes do passo 3 (restauro para um momento anterior do Azure SQL). Se o nível da base não o garantir, exportar um `.bacpac`.
 3. Aplicar o script regenerado numa janela calma, sem importação BGG a decorrer.
 4. Confirmar que a última migração é a esperada e o número de linhas novas no histórico.
-5. Definições do App Service: criar `Bgg__Token` (e `Bgg__CatalogPageUrl`, se usado) com o valor atual de `BoardGameGeek__ApplicationToken`; retirar a antiga só depois de verificar.
+5. Definições do App Service: criar `ReverseProxy__TrustForwardedHeaders = true` (sem isto, todos os pedidos parecem vir do proxy e partilham os mesmos limites); criar `Bgg__Token` (e `Bgg__CatalogPageUrl`, se usado) com o valor atual de `BoardGameGeek__ApplicationToken`; retirar a antiga só depois de verificar.
 6. Integrar a API em `develop` (squash) e confirmar que o workflow terminou sem erros.
 7. Correr o `BggSearchTokenRebuildJob` e `POST /MeepleBoard/game/rankings/recompute` (administrador).
-8. Verificar com contas de teste do QA: saúde e entrada, pesquisa, registar e avaliar uma partida, nota privada, publicar e retirar uma fotografia, bloquear e denunciar, eliminar uma conta de teste.
+8. Verificar com contas de teste do QA: saúde e entrada; que um `X-Forwarded-For` inventado não escapa ao limite de entrada (6.º pedido com 429) e que pedidos de ligações diferentes têm contadores próprios; pesquisa, registar e avaliar uma partida, nota privada, publicar e retirar uma fotografia, bloquear e denunciar, eliminar uma conta de teste.
 9. App: integrar em `main` (squash), build com `EXPO_PUBLIC_API_MODE=qa` e repetir o essencial do passo 8 no aparelho.
 
 **Recuperação:** se o script falhar, a transação reverte por inteiro; corrigir e repetir. Se a publicação falhar depois de migrar, restaurar a base para antes do passo 3, publicar de novo o commit anterior por `workflow_dispatch` e repor `BoardGameGeek__ApplicationToken`. Os dados escritos no QA entretanto perdem-se, por isso a janela deve ser curta. Se só a pesquisa ou os contadores estiverem errados, repetir o passo 7.

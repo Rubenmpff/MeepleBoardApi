@@ -13,7 +13,7 @@ namespace MeepleBoard.Services.Interfaces
         /// <summary>
         /// Realiza o login do usuário.
         /// </summary>
-        Task<AuthenticationResultDto> LoginAsync(LoginDto loginDto, string deviceInfo);
+        Task<AuthenticationResultDto> LoginAsync(LoginDto loginDto, string deviceInfo, string? clientAddress = null);
 
         /// <summary>
         /// Confirma o e-mail do usuário com um token.

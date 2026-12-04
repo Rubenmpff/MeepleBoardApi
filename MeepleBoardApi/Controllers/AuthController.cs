@@ -108,7 +108,20 @@ namespace MeepleBoardApi.Controllers
             var result =
                 await _authService.LoginAsync(
                     loginDto,
-                    deviceInfo);
+                    deviceInfo,
+                    HttpContext.Connection.RemoteIpAddress?.ToString());
+
+            if (!result.IsSuccess && result.Code == AuthService.TooManyAttemptsCode)
+            {
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    new
+                    {
+                        success = false,
+                        code = result.Code,
+                        message = result.Message
+                    });
+            }
 
             if (!result.IsSuccess && result.Code == "account_suspended")
             {
@@ -126,8 +139,7 @@ namespace MeepleBoardApi.Controllers
             if (!result.IsSuccess)
             {
                 _logger.LogWarning(
-                    "Falha no login para o utilizador {Email}: {Message}",
-                    loginDto.Email,
+                    "Falha no login: {Message}",
                     result.Message);
 
                 return BadRequest(new

@@ -33,7 +33,7 @@ Não se criam interfaces, repositórios, abstrações ou pastas só para preench
 ## Pipeline
 
 - Autenticação JWT Bearer. `OnTokenValidated` confirma a conta (existe, não eliminada, não suspensa, token posterior a `TokensRevokedAt`).
-- `UseIpRateLimiting` ativo, apesar do comentário no código que diz o contrário.
+- `UseForwardedHeaders` primeiro (só com `ReverseProxy:TrustForwardedHeaders`, ver `ClientAddress.cs`) e depois `UseIpRateLimiting` com as regras da secção `RateLimiting`.
 - `ExceptionMiddleware`, `LastActiveMiddleware` e `TokenAutoRefreshMiddleware`. Este último corre depois da autenticação, por isso não serve a app, e converte qualquer exceção em 500 de texto (pendência de segurança).
 - Hangfire com armazenamento SQL e painel protegido (Development e QA exigem credenciais com palavra-passe de 16 ou mais caracteres).
 - As migrações **não** são aplicadas no arranque.
@@ -90,6 +90,6 @@ Cada projeto em `tests/` é um executável próprio (não usar `dotnet test`):
 dotnet run --project tests/Authorization.Tests --no-launch-profile
 ```
 
-Projetos: `Accounts`, `AuthRecovery`, `Authorization`, `Campaigns`, `Community`, `Experiences`, `FriendRankings`, `GameDurations`, `GameResources`, `Library`, `MatchShare`, `Photos`, `PlayerScores`, `Sessions`. Correm em Kestrel num porto efémero, com serviços reais, repositórios em memória e serviços externos simulados; não leem segredos nem abrem SQL. As verificações com SQL real são os verificadores do DeviceTests.
+Projetos: `Accounts`, `AuthRecovery`, `Authorization`, `LoginProtection`, `Campaigns`, `Community`, `Experiences`, `FriendRankings`, `GameDurations`, `GameResources`, `Library`, `MatchShare`, `Photos`, `PlayerScores`, `Sessions`. Correm em Kestrel num porto efémero, com serviços reais, repositórios em memória e serviços externos simulados; não leem segredos nem abrem SQL. As verificações com SQL real são os verificadores do DeviceTests.
 
 A CI (`.github/workflows/deploy-meepleboard-api-qa.yml`) compila e publica sem correr testes (pendência).

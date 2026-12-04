@@ -15,7 +15,10 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 - **Ligações nos emails:** `meepleboard://confirm-email` e `meepleboard://reset-password`. Os URLs web de `meepleboard.com` estão fixos no `AuthService`, e o domínio não está registado.
 - **Perfis:** `Admin`. Listar, consultar, criar, editar e apagar utilizadores é só para administradores. `users/me`, `push-token`, `library-privacy` e `duration-sharing` servem a própria conta.
 - **Login externo:** os fornecedores Google e Apple só são registados quando têm credenciais. A app não os usa.
-- **Limites de pedidos:** `UseIpRateLimiting` está ativo. Algumas regras usam nomes de rotas que não existem (pendência).
+- **Tentativas de entrada falhadas** (`LoginAttemptGuard`, contadas pelo endereço de email antes de procurar a conta, por isso um endereço sem conta comporta-se igual): 5 falhas do mesmo cliente para o mesmo endereço em 15 minutos bloqueiam esse cliente para esse endereço durante 15 minutos (429 `too_many_attempts`, mesmo com a palavra-passe certa); 20 falhas para o mesmo endereço, de qualquer cliente, bloqueiam clientes novos durante 15 minutos, mas não os que entraram com sucesso nessa conta nos últimos 30 dias. Assim, falhas de outra pessoa não impedem a dona da conta de entrar a partir da sua ligação habitual. Os contadores estão em memória (recomeçam ao reiniciar e não são partilhados entre instâncias).
+- **Limites por endereço IP** (secção `RateLimiting`): 100 pedidos por minuto em geral; entrar 5 em 10 minutos; registo 10 por hora; recuperação e reenvio 10 em 10 minutos; nova palavra-passe 3 em 10 minutos; confirmar email 5 em 30 minutos.
+- **Endereço do cliente:** nunca vem de um cabeçalho do cliente. Localmente e no DeviceTests usa-se o endereço da ligação. Atrás do App Service (`ReverseProxy:TrustForwardedHeaders = true`) usa-se só o último valor de `X-Forwarded-For`, acrescentado pelo proxy; valores injetados à esquerda são ignorados. `X-Forwarded-Proto` dá o esquema `https` das ligações geradas pela API.
+- Os registos de falhas de entrada não incluem o email.
 
 ## 2. Amizades, pesquisa e privacidade
 

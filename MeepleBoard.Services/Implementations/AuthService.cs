@@ -20,6 +20,7 @@ namespace MeepleBoard.Services.Implementations
         private readonly IEmailResendLogRepository _emailResendLogRepository;
         private readonly IMapper _mapper;
         private readonly EmailRequestThrottle _throttle;
+        private readonly LoginAttemptGuard _loginGuard;
 
 
         // Limites para envio de emails de confirmação/redefinição
@@ -36,6 +37,10 @@ namespace MeepleBoard.Services.Implementations
         private const string EmailRequestAcceptedMessage = "If this address can receive the email, it is on its way.";
         private const string TooManyRequestsMessage = "Too many requests for this address. Please try again later.";
 
+        // Too many failed sign-ins for this address (see LoginAttemptGuard); the same for addresses without an account.
+        public const string TooManyAttemptsCode = "too_many_attempts";
+        private const string TooManyAttemptsMessage = "Demasiadas tentativas de entrada. Aguarda alguns minutos e tenta novamente.";
+
         public AuthService(
             UserManager<User> userManager,
             IEmailService emailService,
@@ -43,7 +48,8 @@ namespace MeepleBoard.Services.Implementations
             ILogger<AuthService> logger,
             IEmailResendLogRepository emailResendLogRepository,
             IMapper mapper,
-            EmailRequestThrottle throttle)
+            EmailRequestThrottle throttle,
+            LoginAttemptGuard? loginGuard = null)
         {
             _userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
             _emailService = emailService ?? throw new ArgumentNullException(nameof(emailService));
@@ -52,6 +58,7 @@ namespace MeepleBoard.Services.Implementations
             _emailResendLogRepository = emailResendLogRepository;
             _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
             _throttle = throttle ?? throw new ArgumentNullException(nameof(throttle));
+            _loginGuard = loginGuard ?? new LoginAttemptGuard();
         }
 
         // Registo de novo utilizador
@@ -100,14 +107,23 @@ namespace MeepleBoard.Services.Implementations
         }
 
         // Login do utilizador
-        public async Task<AuthenticationResultDto> LoginAsync(LoginDto loginDto, string deviceInfo)
+        public async Task<AuthenticationResultDto> LoginAsync(LoginDto loginDto, string deviceInfo, string? clientAddress = null)
         {
             if (string.IsNullOrWhiteSpace(loginDto.Email) || string.IsNullOrWhiteSpace(loginDto.Password))
                 return AuthenticationFailed("Email and password are required.");
 
+            // Checked before the account is looked up, so an unknown address answers exactly like a known one.
+            if (!_loginGuard.IsAllowed(loginDto.Email, clientAddress))
+                return new AuthenticationResultDto { IsSuccess = false, Message = TooManyAttemptsMessage, Code = TooManyAttemptsCode };
+
             var user = await _userManager.FindByEmailAsync(loginDto.Email);
             if (user == null || !await _userManager.CheckPasswordAsync(user, loginDto.Password))
+            {
+                _loginGuard.RecordFailure(loginDto.Email, clientAddress);
                 return AuthenticationFailed("Invalid credentials.");
+            }
+
+            _loginGuard.RecordSuccess(loginDto.Email, clientAddress);
 
             if (!user.EmailConfirmed)
                 return AuthenticationFailed("Please confirm your email before logging in.");

@@ -1,5 +1,6 @@
 ﻿
 using AspNetCoreRateLimit;
+using MeepleBoardApi;
 using Hangfire;
 using Hangfire.Dashboard;
 using MeepleBoard.CrossCutting.IoC;
@@ -121,6 +122,7 @@ builder.Services.AddCors(options =>
 // ======================================================
 
 builder.Services.AddInfrastructure(configuration);
+builder.Services.AddClientAddress(configuration);
 builder.Services.AddIdentityConfiguration(configuration);
 builder.Services.AddOAuthProviders(configuration);
 
@@ -364,6 +366,9 @@ if (isDevelopment || isQa)
 
 var app = builder.Build();
 
+// Endereço do cliente e esquema (https) a partir do proxy de confiança; ver ClientAddress.
+app.UseForwardedHeaders();
+
 // ======================================================
 // TRATAMENTO GLOBAL DE ERROS
 // ======================================================
@@ -422,10 +427,8 @@ else if (isProduction)
 // RATE LIMITING
 // ======================================================
 //
-// ⚠️ TEMPORARIAMENTE DESATIVADO.
-//
-// Antes de Production devemos rever a configuração
-// e voltar a ativar o rate limiting.
+// Limites por endereço (secção RateLimiting). O endereço vem do
+// UseForwardedHeaders, nunca de um cabeçalho enviado pelo cliente.
 //
 app.UseIpRateLimiting();
 
