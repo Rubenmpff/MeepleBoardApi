@@ -1,0 +1,95 @@
+# Arquitetura da API
+
+ASP.NET Core 9 com EF Core 9 sobre SQL Server. Prefixo de todas as rotas: `/MeepleBoard`.
+
+## Projetos
+
+| Projeto | Responsabilidade |
+| --- | --- |
+| `MeepleBoardApi` | Anfitrião HTTP: `Program.cs`, controladores, autorização e respostas |
+| `MeepleBoard.Services` | Serviços, calculadoras, DTOs, perfis AutoMapper, integrações externas, jobs e validadores |
+| `MeepleBoard.Domain` | Entidades, regras próprias das entidades e contratos dos repositórios |
+| `MeepleBoard.Infra.Data` | `DbContext`, configuração, migrações e repositórios |
+| `MeepleBoard.CrossCutting` | Injeção de dependências, configuração do Identity, middlewares e seeder de utilizadores |
+| `tools/DeviceTestApi` | Anfitrião isolado de testes e verificadores (ver [devicetests.md](devicetests.md)) |
+| `tools/StatisticsChecks` | Verificações determinísticas das calculadoras, sem base de dados |
+| `tests/*.Tests` | Testes isolados, um executável por área |
+
+## Convenções
+
+| Pasta | Regra |
+| --- | --- |
+| `MeepleBoardApi/Controllers` | Delegam num serviço através da interface. Pequenos records de pedido podem ficar no controlador. Recusas devolvem 403 com a mensagem, nunca `Forbid(mensagem)`. |
+| `Services/Implementations` e `Services/Interfaces` | Um serviço por ficheiro, sempre com interface. Não usam o `DbContext`: leem e gravam pelos repositórios. |
+| `Services/Calculators` | Funções puras e estáticas (`StatisticsCalculator`, `CompanyCalculator`, `GameDurationCalculator`, `JournalPhotoReference`), sem interface. |
+| `Services/Mapping/Dtos` | DTOs, um ficheiro por área. Namespace `MeepleBoard.Services.DTOs` nos ficheiros novos; os antigos mantêm o seu. |
+| `Services/Mapping/AutoMapper` | Perfis. Tipos auto-referenciados levam `MaxDepth`. |
+| `Domain/Entities` | Uma entidade por ficheiro, com as suas regras (`MatchOutcomeRules`, avaliação fechada, anonimização). |
+| `Domain/Interfaces` | Contratos dos repositórios; projeções de leitura no ficheiro da interface que as devolve. |
+| `Infra.Data/Repositories` | Operações que gravam várias tabelas usam uma transação dentro da estratégia de execução do EF (ver `UserRepository.AnonymizeAsync`). |
+
+Não se criam interfaces, repositórios, abstrações ou pastas só para preencher a estrutura. Erros para a app usam códigos estáveis, não frases para comparar.
+
+## Pipeline
+
+- Autenticação JWT Bearer. `OnTokenValidated` confirma a conta (existe, não eliminada, não suspensa, token posterior a `TokensRevokedAt`).
+- `UseIpRateLimiting` ativo, apesar do comentário no código que diz o contrário.
+- `ExceptionMiddleware`, `LastActiveMiddleware` e `TokenAutoRefreshMiddleware`. Este último corre depois da autenticação, por isso não serve a app, e converte qualquer exceção em 500 de texto (pendência de segurança).
+- Hangfire com armazenamento SQL e painel protegido (Development e QA exigem credenciais com palavra-passe de 16 ou mais caracteres).
+- As migrações **não** são aplicadas no arranque.
+- Development e QA criam utilizadores de teste pelo `UserSeeder`; os perfis são criados em todos os ambientes.
+
+## Jobs (Hangfire)
+
+| Job | Quando | O que faz |
+| --- | --- | --- |
+| `UserCleanupJob` | Diário | Remove contas não confirmadas; apaga o texto das denúncias de contas eliminadas ao fim de 90 dias |
+| `SessionCleanupJob` | De hora a hora | Apaga sessões agendadas sem convidados aceites depois do prazo efetivo |
+| `SessionAutoCloseJob` | A cada 5 minutos | Termina sessões no fim previsto |
+| `MatchCleanupJob` | De hora a hora | Fecha diários expirados |
+| `BGGSyncJob` | Diário | Atualiza dados e ficha BGG dos jogos |
+| `BggSearchTokenRebuildJob` | Manual | Reconstrói o índice de pesquisa do catálogo |
+| `PhotoDeletionJob` | Por pedido | Novas tentativas de apagar fotografias no Cloudinary |
+| `BggGameCatalogImportJob`, `BggCatalog*EnrichmentJob` | Manual | Importação e enriquecimento do catálogo |
+
+## Integrações externas (só nomes das chaves)
+
+| Serviço | Configuração |
+| --- | --- |
+| SQL Server | `ConnectionStrings:DefaultConnection` |
+| JWT | `JWT_KEY` (32 ou mais caracteres), `Jwt:Issuer`, `Jwt:Audience` |
+| Email (Brevo) | `Brevo:ApiKey`, `Email:SenderEmail`, `Email:SenderName` |
+| Fotografias (Cloudinary) | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (a secção `Cloudinary:*` do appsettings não as substitui) |
+| BoardGameGeek | `Bgg:BaseUrl`, `Bgg:Token` (`Bgg__Token` em variável de ambiente), `Bgg:CatalogPageUrl`, `Bgg:CatalogLocalFilePath` |
+| Push | Serviço HTTP da Expo; tokens guardados por utilizador |
+| OAuth | `Authentication:Google:*`, `Authentication:Apple:*` (só registados com credenciais) |
+| Hangfire | Credenciais do painel |
+
+Nenhum valor está versionado. `appsettings.json` tem as chaves vazias. `appsettings.Development.json` está versionado com configuração de registos e um caminho Windows do catálogo; nunca pôr segredos nele. Localmente usar user-secrets ou variáveis de ambiente; em QA e produção, as definições do App Service.
+
+## Dados
+
+- 36 migrações em `MeepleBoard.Infra.Data/Migrations`. Para QA e produção gera-se um script idempotente a partir da última migração aplicada nesse ambiente; ver [publicacao.md](publicacao.md).
+- Os `Down` de `PreserveJournalHalfRatings` e `AddExplicitMatchOutcomes` recusam conversões destrutivas. A recuperação faz-se por restauro da base, não por downgrade.
+
+## Dívida técnica conhecida
+
+- **AutoMapper 14** com o aviso NU1903 (GHSA-rvv3-g6hj-g44x). Mitigado por `MaxDepth(3)` em `Game → GameDto`, com teste de regressão em `GameResources.Tests`; a 14.x não terá correção. Decisão de 2026-10-17: manter. A substituição por mapeamentos explícitos está estimada em cerca de 1,5 dias (8 mapeamentos em uso, 33 chamadas `Map` em 7 serviços e 5 no anfitrião DeviceTests, 6 projetos de teste), com testes de equivalência antes da troca e comparação byte a byte das respostas em DeviceTests.
+- `UserService.cs` e `IGameService.cs` estão em ISO-8859: um `grep` normal ignora-os (usar `grep -a`).
+- `MatchService.GetLastMatchForUserAsync` usa `Task.Run` com um repositório do pedido.
+- Pacotes ASP.NET Core 2.x antigos trazem `System.Security.Cryptography.Xml`/`Pkcs` vulneráveis (exposição baixa com runtime .NET 9 atualizado); o fornecedor Apple traz `IdentityModel` 7.0.3.
+- .NET 9 termina suporte a 10 de novembro de 2026.
+
+Estas pendências estão no inventário (`MeepleBoardApp/docs/pendencias-funcionais.md`) e na etapa 3 do plano.
+
+## Testes
+
+Cada projeto em `tests/` é um executável próprio (não usar `dotnet test`):
+
+```sh
+dotnet run --project tests/Authorization.Tests --no-launch-profile
+```
+
+Projetos: `Accounts`, `Authorization`, `Campaigns`, `Community`, `Experiences`, `FriendRankings`, `GameDurations`, `GameResources`, `Library`, `MatchShare`, `Photos`, `PlayerScores`, `Sessions`. Correm em Kestrel num porto efémero, com serviços reais, repositórios em memória e serviços externos simulados; não leem segredos nem abrem SQL. As verificações com SQL real são os verificadores do DeviceTests.
+
+A CI (`.github/workflows/deploy-meepleboard-api-qa.yml`) compila e publica sem correr testes (pendência).
