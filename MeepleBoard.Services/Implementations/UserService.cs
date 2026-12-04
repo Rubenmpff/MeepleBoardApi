@@ -186,6 +186,18 @@ namespace MeepleBoard.Services.Implementations
         public Task ClearPushTokenAsync(Guid userId, string? expoPushToken, CancellationToken cancellationToken = default)
             => _userRepository.ClearExpoPushTokenAsync(userId, expoPushToken, cancellationToken);
 
+        /// <summary>
+        /// Terminar todas as sessões: tokens anteriores recusados e token de push retirado, só nesta conta.
+        /// </summary>
+        public async Task EndAllSessionsAsync(Guid userId, CancellationToken cancellationToken = default)
+        {
+            var user = await _userRepository.GetByIdAsync(userId, cancellationToken)
+                ?? throw new KeyNotFoundException("Utilizador não encontrado.");
+            user.EndAllSessions(DateTime.UtcNow);
+            await _userRepository.UpdateAsync(user, cancellationToken);
+            await _userRepository.CommitAsync(cancellationToken);
+        }
+
         public async Task<UserDto> GetUserStatisticsAsync(Guid userId, CancellationToken cancellationToken = default)
         {
             var user = await GetByIdAsync(userId, cancellationToken);

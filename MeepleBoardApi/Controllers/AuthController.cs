@@ -473,7 +473,9 @@ namespace MeepleBoardApi.Controllers
 
         [Authorize]
         [HttpPost("logout-all")]
-        public async Task<IActionResult> LogoutAll()
+        public async Task<IActionResult> LogoutAll(
+            [FromServices] IUserService userService,
+            CancellationToken cancellationToken)
         {
             var userIdString =
                 User.FindFirst(
@@ -488,6 +490,9 @@ namespace MeepleBoardApi.Controllers
                 return Unauthorized(
                     "Usuário não autenticado.");
             }
+
+            // Todos os tokens anteriores deixam de funcionar e o token de push sai (só desta conta).
+            await userService.EndAllSessionsAsync(userId, cancellationToken);
 
             var result =
                 await _tokenService

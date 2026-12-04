@@ -142,6 +142,16 @@ namespace MeepleBoard.Domain.Entities
         }
 
         /// <summary>
+        /// Terminar todas as sessões: os tokens emitidos até agora deixam de funcionar (como na suspensão) e o token de
+        /// push sai, para nenhum telemóvel continuar a receber as notificações desta conta.
+        /// </summary>
+        public void EndAllSessions(DateTime nowUtc)
+        {
+            TokensRevokedAt = nowUtc;
+            ExpoPushToken = null;
+        }
+
+        /// <summary>
         /// Atualiza o token de push do Expo.
         /// Chamado quando o utilizador abre a app e o token é gerado/renovado.
         /// </summary>
