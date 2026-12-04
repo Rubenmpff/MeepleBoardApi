@@ -36,15 +36,11 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new { Message = ex.Message });
+                return StatusCode(StatusCodes.Status403Forbidden, new { Message = this.Of(ex) });
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao obter biblioteca.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
 
@@ -60,11 +56,11 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                return BadRequest(new { Message = this.Of(ex) });
             }
         }
 
@@ -85,11 +81,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao obter jogos jogados.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
 
@@ -112,19 +104,15 @@ namespace MeepleBoardApi.Controllers
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                return BadRequest(new { Message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(new { Message = ex.Message });
+                return Conflict(new { Message = this.Of(ex) });
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao adicionar jogo.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
 
@@ -148,15 +136,11 @@ namespace MeepleBoardApi.Controllers
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                return BadRequest(new { Message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao atualizar jogo na biblioteca.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
 
@@ -176,11 +160,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao remover jogo.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
     }

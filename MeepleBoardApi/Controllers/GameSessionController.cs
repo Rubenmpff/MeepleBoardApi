@@ -53,7 +53,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Unauthorized(new { message = ex.Message });
+                return Unauthorized(new { message = this.Of(ex) });
             }
         }
 
@@ -110,15 +110,15 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Unauthorized(new { message = ex.Message });
+                return Unauthorized(new { message = this.Of(ex) });
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(new { message = ex.Message });
+                return Conflict(new { message = this.Of(ex) });
             }
             catch (Exception ex)
             {
@@ -152,19 +152,19 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Unauthorized(new { message = ex.Message });
+                return Unauthorized(new { message = this.Of(ex) });
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(new { message = ex.Message });
+                return Conflict(new { message = this.Of(ex) });
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { message = ex.Message });
+                return NotFound(new { message = this.Of(ex) });
             }
         }
 
@@ -188,19 +188,19 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Unauthorized(new { message = ex.Message });
+                return Unauthorized(new { message = this.Of(ex) });
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(new { message = ex.Message });
+                return Conflict(new { message = this.Of(ex) });
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { message = ex.Message });
+                return NotFound(new { message = this.Of(ex) });
             }
         }
 
@@ -217,16 +217,16 @@ namespace MeepleBoardApi.Controllers
         {
             Guid authUserId;
             try { authUserId = GetAuthUserId(); }
-            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
             try
             {
                 await _sessionService.CloseSessionAsync(id, authUserId);
                 return Ok(new { message = "Sessão terminada." });
             }
-            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
         public sealed record CloseTimeRequest(DateTime ClosesAt);
@@ -239,15 +239,15 @@ namespace MeepleBoardApi.Controllers
         {
             Guid authUserId;
             try { authUserId = GetAuthUserId(); }
-            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
             try
             {
                 return Ok(await _sessionService.SetCloseTimeAsync(id, authUserId, request.ClosesAt));
             }
-            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
         public sealed record PlannedGameRequest(Guid? GameId);
@@ -258,15 +258,15 @@ namespace MeepleBoardApi.Controllers
         {
             Guid authUserId;
             try { authUserId = GetAuthUserId(); }
-            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
             try
             {
                 return Ok(await _sessionService.SetPlannedGameAsync(id, authUserId, request.GameId));
             }
-            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
         /// <summary>
@@ -279,16 +279,16 @@ namespace MeepleBoardApi.Controllers
         {
             Guid authUserId;
             try { authUserId = GetAuthUserId(); }
-            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
             try
             {
                 await _sessionService.CancelSessionAsync(id, authUserId);
                 return NoContent();
             }
-            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
     }

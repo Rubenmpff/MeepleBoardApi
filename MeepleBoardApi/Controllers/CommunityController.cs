@@ -20,9 +20,9 @@ namespace MeepleBoardApi.Controllers
         {
             try { return await action(); }
             catch (UnauthorizedAccessException) { return Forbid(); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         [HttpGet("community/blocks")]

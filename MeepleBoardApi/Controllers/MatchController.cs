@@ -87,7 +87,7 @@ namespace MeepleBoardApi.Controllers
                 if (!history.Any()) return NoContent();
                 return Ok(history);
             }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         /// <summary>
@@ -108,7 +108,7 @@ namespace MeepleBoardApi.Controllers
                 var rating = await _matchService.GetUserRatingForGameAsync(gameId, userId, cancellationToken);
                 return Ok(new { rating, hasRating = rating.HasValue });
             }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         /// <summary>
@@ -127,7 +127,7 @@ namespace MeepleBoardApi.Controllers
                 if (!matches.Any()) return NoContent();
                 return Ok(matches);
             }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         /// <summary>
@@ -147,7 +147,7 @@ namespace MeepleBoardApi.Controllers
                 await _matchService.CloseJournalAsync(id, userId, cancellationToken);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
         }
 
@@ -165,10 +165,10 @@ namespace MeepleBoardApi.Controllers
                 var created = await _matchService.CreateAsync(dto, userId, cancellationToken);
                 return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
             }
-            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message }); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
 
         [HttpPut("{id:guid}")]
@@ -190,8 +190,8 @@ namespace MeepleBoardApi.Controllers
                 return NoContent();
             }
             catch (UnauthorizedAccessException) { return Forbid(); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
 
         /// <summary>Corrects the duration of a match (minutes and how they were obtained). Creator only.</summary>
@@ -206,8 +206,8 @@ namespace MeepleBoardApi.Controllers
                 return NoContent();
             }
             catch (UnauthorizedAccessException) { return Forbid(); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
 
         [HttpDelete("{id:guid}")]

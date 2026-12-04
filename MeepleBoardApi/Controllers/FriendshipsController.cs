@@ -1,4 +1,5 @@
-﻿using MeepleBoard.Services.Interfaces;
+﻿using MeepleBoardApi.Controllers;
+using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Mapping.Dtos;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -114,7 +115,7 @@ public class FriendshipsController : ControllerBase
                 StatusCodes.Status403Forbidden,
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -145,7 +146,7 @@ public class FriendshipsController : ControllerBase
                 StatusCodes.Status403Forbidden,
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -172,7 +173,7 @@ public class FriendshipsController : ControllerBase
             return Conflict(
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -200,7 +201,7 @@ public class FriendshipsController : ControllerBase
                 StatusCodes.Status403Forbidden,
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -209,7 +210,7 @@ public class FriendshipsController : ControllerBase
             return Conflict(
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -237,7 +238,7 @@ public class FriendshipsController : ControllerBase
                 StatusCodes.Status403Forbidden,
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -246,7 +247,7 @@ public class FriendshipsController : ControllerBase
             return Conflict(
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -274,7 +275,7 @@ public class FriendshipsController : ControllerBase
                 StatusCodes.Status403Forbidden,
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -283,7 +284,7 @@ public class FriendshipsController : ControllerBase
             return Conflict(
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -311,7 +312,7 @@ public class FriendshipsController : ControllerBase
                 StatusCodes.Status403Forbidden,
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }
@@ -320,7 +321,7 @@ public class FriendshipsController : ControllerBase
             return Conflict(
                 new
                 {
-                    message = ex.Message,
+                    message = this.Of(ex),
                 }
             );
         }

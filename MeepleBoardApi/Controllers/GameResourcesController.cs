@@ -42,9 +42,9 @@ namespace MeepleBoardApi.Controllers
         internal static async Task<IActionResult> Handle(ControllerBase controller, Func<Task<IActionResult>> action)
         {
             try { return await action(); }
-            catch (KeyNotFoundException ex) { return controller.NotFound(new { message = ex.Message }); }
-            catch (ArgumentException ex) { return controller.BadRequest(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return controller.Conflict(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return controller.NotFound(new { message = controller.Of(ex) }); }
+            catch (ArgumentException ex) { return controller.BadRequest(new { message = controller.Of(ex) }); }
+            catch (InvalidOperationException ex) { return controller.Conflict(new { message = controller.Of(ex) }); }
         }
 
         private Task<IActionResult> Run(Func<Task<IActionResult>> action) => Handle(this, action);

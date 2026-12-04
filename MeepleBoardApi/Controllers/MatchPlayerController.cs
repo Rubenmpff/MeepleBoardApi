@@ -48,7 +48,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(ex.Message);
+                return NotFound(this.Of(ex));
             }
             catch (UnauthorizedAccessException)
             {
@@ -56,7 +56,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(ex.Message);
+                return Conflict(this.Of(ex));
             }
         }
 
@@ -87,7 +87,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(ex.Message);
+                return NotFound(this.Of(ex));
             }
         }
     }

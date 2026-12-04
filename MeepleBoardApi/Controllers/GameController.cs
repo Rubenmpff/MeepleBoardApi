@@ -363,7 +363,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(ex.Message);
+                return NotFound(this.Of(ex));
             }
         }
 
@@ -436,7 +436,7 @@ namespace MeepleBoardApi.Controllers
             catch (ArgumentException ex)
             {
                 return BadRequest(
-                    ex.Message);
+                    this.Of(ex));
             }
         }
     }

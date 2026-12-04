@@ -30,6 +30,8 @@ ASP.NET Core 9 com EF Core 9 sobre SQL Server. Prefixo de todas as rotas: `/Meep
 
 Não se criam interfaces, repositórios, abstrações ou pastas só para preencher a estrutura. Erros para a app usam códigos estáveis, não frases para comparar.
 
+**Mensagens de erro:** os controladores respondem com `this.Of(ex)` (`Controllers/ClientMessage.cs`), nunca com `ex.Message`. A mensagem só passa se a exceção foi lançada pelo próprio código do MeepleBoard (textos escritos para pessoas); exceções do .NET, do EF Core ou de outras bibliotecas recebem «Não foi possível concluir o pedido.» e ficam no registo com o tipo, o método e o caminho. Exceções não tratadas seguem para o `ExceptionMiddleware`.
+
 ## Pipeline
 
 - Autenticação JWT Bearer. `OnTokenValidated` confirma a conta (existe, não eliminada, não suspensa, token posterior a `TokensRevokedAt`).

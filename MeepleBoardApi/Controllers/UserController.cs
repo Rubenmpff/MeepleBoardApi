@@ -85,7 +85,7 @@ namespace MeepleBoardApi.Controllers
                     _ => NotFound(),
                 };
             }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         /// <summary>
@@ -107,7 +107,7 @@ namespace MeepleBoardApi.Controllers
                 await _userService.UpdatePushTokenAsync(userId, dto.ExpoPushToken, cancellationToken);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
 
         [Authorize(Roles = "Admin")]
@@ -161,7 +161,7 @@ namespace MeepleBoardApi.Controllers
                 await _userService.UpdateLibraryPrivacyAsync(userId, dto.LibraryPrivacy, cancellationToken);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
 
         /// <summary>
@@ -178,7 +178,7 @@ namespace MeepleBoardApi.Controllers
                 await _userService.UpdateDurationSharingAsync(User.GetUserId(), dto.Enabled, cancellationToken);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
     }
 
