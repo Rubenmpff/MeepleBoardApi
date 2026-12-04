@@ -9,7 +9,7 @@ Nada do trabalho de outubro e novembro de 2026 está em QA nem em produção. Ca
 | QA | Push para `develop` publica automaticamente no Azure App Service `meepleboard-api-qa` (`.github/workflows/deploy-meepleboard-api-qa.yml`, Windows, .NET 9). Também por `workflow_dispatch`. | Build com `EXPO_PUBLIC_API_MODE=qa` e `EXPO_PUBLIC_QA_API_URL` |
 | Produção | Sem fluxo automático; etapa própria | Build EAS `production` com `EXPO_PUBLIC_API_MODE=production` e `EXPO_PUBLIC_PRODUCTION_API_URL` (https obrigatório) |
 
-Ordem: primeiro a API (a app depende dos endpoints novos), depois a app. A API não aplica migrações no arranque. A CI não corre testes.
+Ordem: primeiro a API (a app depende dos endpoints novos), depois a app. A API não aplica migrações no arranque. A CI corre os testes isolados antes de publicar e, se algum falhar, não publica; o primeiro run no GitHub confirma o script (não foi possível corrê-lo localmente sem PowerShell).
 
 Estado conhecido: `origin/develop` = `3af0f8b`; última migração esperada no QA: `20260823134606_IncreaseGameSearchCatalogNameLength`. O trabalho está em `integracao/2026-10` (API e app), ainda por integrar.
 

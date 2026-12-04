@@ -93,4 +93,4 @@ dotnet run --project tests/Authorization.Tests --no-launch-profile
 
 Projetos: `Accounts`, `AuthRecovery`, `Authorization`, `ErrorHandling`, `LoginProtection`, `Campaigns`, `Community`, `Experiences`, `FriendRankings`, `GameDurations`, `GameResources`, `Library`, `MatchShare`, `Photos`, `PlayerScores`, `Sessions`. Correm em Kestrel num porto efémero, com serviços reais, repositórios em memória e serviços externos simulados; não leem segredos nem abrem SQL. As verificações com SQL real são os verificadores do DeviceTests.
 
-A CI (`.github/workflows/deploy-meepleboard-api-qa.yml`) compila e publica sem correr testes (pendência).
+A CI (`.github/workflows/deploy-meepleboard-api-qa.yml`) corre todos os projetos de `tests/` e o `tools/StatisticsChecks` em Release, num job `test`; a publicação no QA só acontece se o build e os testes passarem. Os verificadores com SQL real continuam a ser corridos à mão no DeviceTests.

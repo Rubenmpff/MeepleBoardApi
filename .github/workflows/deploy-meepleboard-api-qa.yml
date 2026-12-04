@@ -44,10 +44,40 @@ jobs:
           name: meepleboard-api
           path: ${{ env.PUBLISH_DIR }}
 
+  # Isolated tests (no SQL, secrets or external services). Any failure stops the deploy.
+  test:
+    name: Test API
+    runs-on: windows-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Run test projects
+        shell: pwsh
+        run: |
+          $failed = @()
+          $projects = @(Get-ChildItem -Path tests -Directory | ForEach-Object { $_.FullName }) + @("tools/StatisticsChecks")
+          foreach ($project in $projects) {
+            Write-Host "::group::$project"
+            dotnet run --project $project --configuration Release --no-launch-profile
+            if ($LASTEXITCODE -ne 0) { $failed += $project }
+            Write-Host "::endgroup::"
+          }
+          if ($failed.Count -gt 0) { throw "Failed test projects: $($failed -join ', ')" }
+
   deploy:
     name: Deploy QA
     runs-on: windows-latest
-    needs: build
+    needs: [build, test]
 
     permissions:
       id-token: write
