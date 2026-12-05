@@ -12,7 +12,7 @@
 		<PackageReference Include="CloudinaryDotNet" Version="1.27.0" />
 		<PackageReference Include="FluentValidation" Version="11.11.0" />
 		<PackageReference Include="Hangfire.Core" Version="1.8.18" />
-		<PackageReference Include="Microsoft.AspNetCore.Identity" Version="2.3.1" />
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.3" />
 		<PackageReference Include="sib_api_v3_sdk" Version="4.0.2" />
 	</ItemGroup>
