@@ -20,7 +20,8 @@ namespace MeepleBoard.CrossCutting.Security
                 options.Password.RequireLowercase = true;
                 options.Password.RequireUppercase = true;
                 options.Password.RequiredLength = 8;
-                options.Password.RequireNonAlphanumeric = false;
+                // As mesmas regras que a app mostra e valida (passwordRules.ts): também um símbolo.
+                options.Password.RequireNonAlphanumeric = true;
             })
             .AddEntityFrameworkStores<MeepleBoardDbContext>()
             .AddDefaultTokenProviders();
