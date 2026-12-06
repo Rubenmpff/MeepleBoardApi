@@ -29,6 +29,16 @@ namespace MeepleBoard.Services.Mapping.Dtos
         /// </summary>
         public Guid? CampaignId { get; init; }
 
+        /// <summary>
+        /// P2: register a campaign encounter — the match and its place in the campaign (CampaignId) are stored together,
+        /// in this one request. Without it, CampaignId only validates who plays (older clients add the match afterwards).
+        /// </summary>
+        public bool? AddToCampaign { get; init; }
+
+        /// <summary>«Título do encontro» (optional), with AddToCampaign.</summary>
+        [MaxLength(200)]
+        public string? CampaignSessionTitle { get; init; }
+
         [Required(ErrorMessage = "A data da partida é obrigatória.")]
         public DateTime MatchDate { get; init; }
 

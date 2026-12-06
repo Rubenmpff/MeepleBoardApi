@@ -219,6 +219,22 @@ namespace MeepleBoardApi.Controllers
             catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
+        /// <summary>Corrige o título de um encontro (quem gere a campanha ou quem registou a partida).</summary>
+        [HttpPatch("{id:guid}/matches/{matchId:guid}")]
+        public async Task<ActionResult> UpdateEncounter(
+            Guid id, Guid matchId, [FromBody] UpdateCampaignEncounterDto dto, CancellationToken ct)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try
+            {
+                await _campaignService.UpdateEncounterAsync(id, matchId, dto, User.GetUserId(), ct);
+                return NoContent();
+            }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+        }
+
         /// <summary>Remove uma partida da campanha.</summary>
         [HttpDelete("{id:guid}/matches/{matchId:guid}")]
         public async Task<ActionResult> RemoveMatch(

@@ -24,6 +24,7 @@ namespace MeepleBoard.Services.Interfaces
         // ── Partidas ───────────────────────────────────────────────────────────
         Task AddMatchAsync(Guid campaignId, AddMatchToCampaignDto dto, Guid userId, CancellationToken ct = default);
         Task RemoveMatchAsync(Guid campaignId, Guid matchId, Guid userId, CancellationToken ct = default);
+        Task UpdateEncounterAsync(Guid campaignId, Guid matchId, UpdateCampaignEncounterDto dto, Guid userId, CancellationToken ct = default);
 
         // ── Diário ─────────────────────────────────────────────────────────────
         Task<JournalEntryDto> UpsertJournalEntryAsync(Guid matchId, UpsertJournalEntryDto dto, Guid userId, CancellationToken ct = default);

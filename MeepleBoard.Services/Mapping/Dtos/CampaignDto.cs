@@ -67,6 +67,10 @@ namespace MeepleBoard.Services.DTOs.Campaign
         public Guid Id { get; set; }
         public Guid MatchId { get; set; }
         public bool CanReadJournal { get; set; }
+        /// <summary>The viewer may correct the encounter's title: whoever manages the campaign or created the match.</summary>
+        public bool CanEdit { get; set; }
+        /// <summary>The viewer may take the encounter out of the campaign: whoever manages it, or a player of the match.</summary>
+        public bool CanRemove { get; set; }
         public string? GameName { get; set; }
         public DateTime MatchDate { get; set; }
         public int? SessionNumber { get; set; }
@@ -75,6 +79,13 @@ namespace MeepleBoard.Services.DTOs.Campaign
         public int? DurationInMinutes { get; set; }
         public string? Location { get; set; }
         public List<JournalEntryDto> JournalEntries { get; set; } = new();
+    }
+
+    /// <summary>Correction of an encounter's title; empty clears it.</summary>
+    public class UpdateCampaignEncounterDto
+    {
+        [MaxLength(200)]
+        public string? SessionTitle { get; set; }
     }
 
     public class AddMatchToCampaignDto

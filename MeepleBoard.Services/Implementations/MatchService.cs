@@ -342,6 +342,7 @@ namespace MeepleBoard.Services.Implementations
 
             var game = await ValidateOrFetchGameAsync(dto.GameId, dto.GameName, cancellationToken);
             var expansionIds = await ValidateExpansionsAsync(game, dto.ExpansionIds, cancellationToken);
+            var encounter = await ValidateEncounterAsync(dto, game, authenticatedUserId, cancellationToken);
 
             if (dto.GameSessionId is not null)
             {
@@ -434,8 +435,11 @@ namespace MeepleBoard.Services.Implementations
                 await _campaignRepository.AddJournalEntryAsync(entry, cancellationToken);
             }
             await _matchRepository.SetExpansionsAsync(match.Id, expansionIds, cancellationToken);
+            if (encounter != null)
+                await _campaignRepository.AddCampaignMatchAsync(new CampaignMatch(encounter.Id, match.Id, null, dto.CampaignSessionTitle?.Trim() is { Length: > 0 } title ? title : null), cancellationToken);
 
-            // One save: the match, its players, the diary entry and the expansions are stored together or not at all.
+            // One save: the match, its players, the diary entry, the expansions and the campaign encounter are stored
+            // together or not at all.
             try { await _matchRepository.SaveChangesAsync(cancellationToken); }
             catch (Exception) when (dto.ClientRequestId.HasValue)
             {
@@ -471,6 +475,28 @@ namespace MeepleBoard.Services.Implementations
             ApplyViewerExperience(result, created.JournalEntries.FirstOrDefault(e => e.UserId == authenticatedUserId), created.JournalEntries.Count > 0, authenticatedUserId);
             await WithExpansionsAsync(new[] { result }, cancellationToken);
             return result;
+        }
+
+        /// <summary>
+        /// A campaign encounter (P2): an accepted member (or whoever manages it) registers a match of the campaign's own
+        /// game, outside game sessions; the players were already checked as members. Null when the request is not one.
+        /// </summary>
+        private async Task<Campaign?> ValidateEncounterAsync(CreateMatchDto dto, Game game, Guid actorId, CancellationToken cancellationToken)
+        {
+            if (dto.AddToCampaign != true)
+            {
+                if (!string.IsNullOrWhiteSpace(dto.CampaignSessionTitle)) throw new ArgumentException("O título do encontro só existe num encontro de campanha.");
+                return null;
+            }
+            if (dto.CampaignId is not Guid campaignId) throw new ArgumentException("Indica a campanha do encontro.");
+            if (dto.GameSessionId.HasValue) throw new ArgumentException("Um encontro de campanha não é registado dentro de uma sessão de jogo.");
+            var campaign = await _campaignRepository.GetByIdForUpdateAsync(campaignId, cancellationToken)
+                ?? throw new KeyNotFoundException("Campanha não encontrada.");
+            if (campaign.CreatorId != actorId && !campaign.Members.Any(m => m.UserId == actorId && m.Status == CampaignMemberStatus.Accepted))
+                throw new UnauthorizedAccessException("Não és membro desta campanha.");
+            if (campaign.GameId != game.Id) throw new ArgumentException("O jogo do encontro tem de ser o da campanha.");
+            Calculators.ContentFilter.Require(dto.CampaignSessionTitle);
+            return campaign;
         }
 
         /// <summary>

@@ -314,6 +314,25 @@ namespace MeepleBoard.Services.Implementations
             await _campaignRepository.SaveChangesAsync(ct);
         }
 
+        public async Task UpdateEncounterAsync(
+            Guid campaignId, Guid matchId, UpdateCampaignEncounterDto dto, Guid userId, CancellationToken ct = default)
+        {
+            var campaign = await _campaignRepository.GetByIdForUpdateAsync(campaignId, ct)
+                ?? throw new KeyNotFoundException("Campanha não encontrada.");
+            await AssertIsMemberAsync(campaign, userId);
+            var encounter = await _campaignRepository.GetCampaignMatchAsync(campaignId, matchId, ct)
+                ?? throw new KeyNotFoundException("Encontro não encontrado.");
+            // Whoever manages the campaign, or whoever registered the match.
+            if (campaign.CreatorId != userId)
+            {
+                var match = await _matchRepository.GetByIdAsync(matchId, ct) ?? throw new KeyNotFoundException("Partida não encontrada.");
+                if (match.CreatorId != userId) throw new UnauthorizedAccessException("Só quem gere a campanha ou registou a partida pode corrigir o encontro.");
+            }
+            ContentFilter.Require(dto.SessionTitle);
+            encounter.UpdateSession(encounter.SessionNumber, string.IsNullOrWhiteSpace(dto.SessionTitle) ? null : dto.SessionTitle);
+            await _campaignRepository.SaveChangesAsync(ct);
+        }
+
         public async Task RemoveMatchAsync(
             Guid campaignId, Guid matchId, Guid userId, CancellationToken ct = default)
         {
@@ -544,6 +563,8 @@ namespace MeepleBoard.Services.Implementations
                 Id = cm.Id,
                 MatchId = cm.MatchId,
                 CanReadJournal = cm.Match?.MatchPlayers.Any(p => p.UserId == viewerId) ?? false,
+                CanEdit = c.CreatorId == viewerId || cm.Match?.CreatorId == viewerId,
+                CanRemove = c.CreatorId == viewerId || (cm.Match?.MatchPlayers.Any(p => p.UserId == viewerId) ?? false),
                 GameName = cm.Match?.Game?.Name,
                 MatchDate = cm.Match?.MatchDate ?? DateTime.MinValue,
                 SessionNumber = cm.SessionNumber,
