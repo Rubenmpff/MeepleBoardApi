@@ -1,4 +1,5 @@
-// Match records (stage 5.1): expansions used in a match, «por indicar» duration and «Avaliar depois». Domain rules; no database.
+// Match records (stage 5.1): expansions used in a match, «por indicar» duration and «Avaliar depois»; the idempotent
+// registration key. Domain rules and the request fingerprint; no database (the unique index is checked in DeviceTests).
 using MeepleBoard.Domain.Entities;
 using static MeepleBoard.Domain.Enums.DurationMethod;
 
@@ -52,6 +53,23 @@ Check("«Avaliar depois»: the entry waits without a rating; the rating is then 
     Throws<InvalidOperationException>(() => entry.DeferRating(), "a rated match cannot be deferred");
     var older = new MatchJournalEntry(Guid.NewGuid(), Guid.NewGuid());
     Assert(!older.RatingDeferred, "entries made before this change are not deferred");
+});
+
+Check("a request key: one per draft; the fingerprint ignores the key and changes with any field", () => {
+    MeepleBoard.Services.Mapping.Dtos.CreateMatchDto Req(Guid? key, int minutes) => new() { ClientRequestId = key, GameId = catan.Id, GameName = "Catan",
+        MatchDate = new DateTime(2026, 12, 6, 20, 0, 0, DateTimeKind.Utc), PlayerIds = new() { Guid.Parse("11111111-1111-1111-1111-111111111111") }, DurationInMinutes = minutes };
+    var of = MeepleBoard.Services.Implementations.MatchRequestFingerprint.Of;
+    var first = of(Req(Guid.NewGuid(), 40));
+    Assert(first.Length == 64 && first == of(Req(Guid.NewGuid(), 40)) && first == of(Req(null, 40)), "same request, same fingerprint, whatever the key");
+    Assert(first != of(Req(Guid.NewGuid(), 41)), "other data, other fingerprint");
+    var m = new Match(catan.Id, DateTime.UtcNow.AddHours(-1));
+    Assert(m.ClientRequestId == null && m.ClientRequestFingerprint == null, "matches without a key (older clients) stay as before");
+    Throws<ArgumentException>(() => m.SetClientRequest(Guid.Empty, first), "empty key");
+    Throws<ArgumentException>(() => m.SetClientRequest(Guid.NewGuid(), "short"), "invalid fingerprint");
+    var key = Guid.NewGuid(); m.SetClientRequest(key, first);
+    Assert(m.ClientRequestId == key && m.ClientRequestFingerprint == first, "stored");
+    Throws<InvalidOperationException>(() => m.SetClientRequest(Guid.NewGuid(), first), "a match keeps its key");
+    Assert(new MeepleBoard.Services.Implementations.MatchRequestConflictException(Guid.NewGuid()) is InvalidOperationException, "a reused key is a conflict (409)");
 });
 
 Console.WriteLine($"{passed} checks passed");

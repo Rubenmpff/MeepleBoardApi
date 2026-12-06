@@ -4,6 +4,12 @@ namespace MeepleBoard.Services.Mapping.Dtos
 {
     public class CreateMatchDto
     {
+        /// <summary>
+        /// Idempotency key: one per draft, the same in every attempt to save it. A repeat returns the match already saved;
+        /// the same key with other data is refused (409). Absent in older clients.
+        /// </summary>
+        public Guid? ClientRequestId { get; init; }
+
         [Required(ErrorMessage = "O ID do jogo é obrigatório.")]
         public Guid GameId { get; init; }
 

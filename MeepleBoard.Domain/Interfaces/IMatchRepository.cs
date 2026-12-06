@@ -42,6 +42,12 @@ namespace MeepleBoard.Domain.Interfaces
         Task DeleteAsync(Guid id, Guid? gameId = null, CancellationToken cancellationToken = default);
         Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 
+        /// <summary>The match this creator already saved with this request key, and its request fingerprint (idempotency).</summary>
+        Task<(Guid Id, string? Fingerprint)?> FindByClientRequestAsync(Guid creatorId, Guid clientRequestId, CancellationToken cancellationToken = default);
+
+        /// <summary>Forgets the changes of a save that failed, so the request can be answered from what is stored.</summary>
+        void DiscardPendingChanges();
+
         /// <summary>Every match of a game, read now (nothing cached), as the duration statistics need it.</summary>
         Task<IReadOnlyList<DurationRow>> GetDurationRowsForGameAsync(Guid gameId, Guid viewerId, CancellationToken cancellationToken = default);
     }

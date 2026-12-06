@@ -278,6 +278,16 @@ namespace MeepleBoard.Services.Implementations
             if (ratingDeferred && dto.PersonalRating.HasValue)
                 throw new ArgumentException("Avalia agora ou deixa para depois, não as duas coisas.");
             MatchJournalEntry.ValidateRating(dto.PersonalRating, required: !ratingDeferred);
+
+            // Idempotency: the same draft saved again (lost response, retry, double tap) returns the match already stored.
+            string? fingerprint = null;
+            if (dto.ClientRequestId is Guid requestKey)
+            {
+                if (requestKey == Guid.Empty) throw new ArgumentException("Chave do pedido inválida.");
+                fingerprint = MatchRequestFingerprint.Of(dto);
+                var replay = await ReplayAsync(requestKey, fingerprint, authenticatedUserId, cancellationToken);
+                if (replay != null) return replay;
+            }
             if (dto.GameSessionId.HasValue && dto.IsSoloGame)
                 throw new ArgumentException("Não são permitidas partidas Solo dentro de sessões.");
 
@@ -382,6 +392,7 @@ namespace MeepleBoard.Services.Implementations
 
             var match = new Match(game.Id, dto.MatchDate, dto.GameSessionId);
             match.SetCreator(authenticatedUserId);
+            if (dto.ClientRequestId is Guid key) match.SetClientRequest(key, fingerprint!);
             match.UpdateMatchDetails(dto.Location, dto.ScoreSummary, dto.DurationInMinutes);
             if (dto.DurationMethod != null) match.SetDuration(dto.DurationInMinutes, ParseDurationMethod(dto.DurationMethod));
             match.SetSoloGame(dto.IsSoloGame);
@@ -423,7 +434,15 @@ namespace MeepleBoard.Services.Implementations
             await _matchRepository.SetExpansionsAsync(match.Id, expansionIds, cancellationToken);
 
             // One save: the match, its players, the diary entry and the expansions are stored together or not at all.
-            await _matchRepository.SaveChangesAsync(cancellationToken);
+            try { await _matchRepository.SaveChangesAsync(cancellationToken); }
+            catch (Exception) when (dto.ClientRequestId.HasValue)
+            {
+                // A simultaneous request with the same key was stored first (unique index): answer from it.
+                _matchRepository.DiscardPendingChanges();
+                var replay = await ReplayAsync(dto.ClientRequestId.Value, fingerprint!, authenticatedUserId, cancellationToken);
+                if (replay != null) return replay;
+                throw;
+            }
             if (dto.PersonalRating.HasValue)
                 await _gameRepository.RecomputeMeepleBoardRatingAsync(game.Id, cancellationToken);
 
@@ -449,6 +468,24 @@ namespace MeepleBoard.Services.Implementations
             var result = _mapper.Map<MatchDto>(created);
             ApplyViewerExperience(result, created.JournalEntries.FirstOrDefault(e => e.UserId == authenticatedUserId), created.JournalEntries.Count > 0, authenticatedUserId);
             await WithExpansionsAsync(new[] { result }, cancellationToken);
+            return result;
+        }
+
+        /// <summary>
+        /// The match this creator already saved with this key, as the create response; null when there is none. The same
+        /// key with other data is refused: a key belongs to one draft.
+        /// </summary>
+        private async Task<MatchDto?> ReplayAsync(Guid requestKey, string fingerprint, Guid creatorId, CancellationToken cancellationToken)
+        {
+            var existing = await _matchRepository.FindByClientRequestAsync(creatorId, requestKey, cancellationToken);
+            if (existing == null) return null;
+            if (existing.Value.Fingerprint != fingerprint) throw new MatchRequestConflictException(existing.Value.Id);
+            var match = await _matchRepository.GetByIdAsync(existing.Value.Id, cancellationToken)
+                ?? throw new KeyNotFoundException("Partida não encontrada.");
+            var result = _mapper.Map<MatchDto>(match);
+            ApplyViewerExperience(result, match.JournalEntries.FirstOrDefault(e => e.UserId == creatorId), match.JournalEntries.Count > 0, creatorId);
+            await WithExpansionsAsync(new[] { result }, cancellationToken);
+            result.Replayed = true;
             return result;
         }
 

@@ -312,5 +312,16 @@ namespace MeepleBoard.Infra.Data.Repositories
 
         public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
             => _context.SaveChangesAsync(cancellationToken);
+
+        public async Task<(Guid Id, string? Fingerprint)?> FindByClientRequestAsync(Guid creatorId, Guid clientRequestId, CancellationToken cancellationToken = default)
+        {
+            var row = await _context.Matches.AsNoTracking()
+                .Where(m => m.CreatorId == creatorId && m.ClientRequestId == clientRequestId)
+                .Select(m => new { m.Id, m.ClientRequestFingerprint })
+                .FirstOrDefaultAsync(cancellationToken);
+            return row == null ? null : (row.Id, row.ClientRequestFingerprint);
+        }
+
+        public void DiscardPendingChanges() => _context.ChangeTracker.Clear();
     }
 }

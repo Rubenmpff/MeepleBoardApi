@@ -107,6 +107,11 @@ namespace MeepleBoard.Infra.Data.Context
 
                 b.Property(x => x.Tags)
                     .HasMaxLength(500);
+
+                // One match per draft and creator: a repeated or simultaneous save of the same draft cannot create a second one.
+                b.HasIndex(x => new { x.CreatorId, x.ClientRequestId })
+                    .IsUnique()
+                    .HasFilter("[ClientRequestId] IS NOT NULL");
             });
 
             // Expansions used in a match: they go with the match; a game in use cannot be deleted.

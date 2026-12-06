@@ -794,6 +794,13 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<DateTime>("AutoCloseAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("ClientRequestFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid?>("ClientRequestId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime?>("ClosedAt")
                         .HasColumnType("datetime2");
 
@@ -874,6 +881,10 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.HasIndex("GameSessionId");
 
                     b.HasIndex("WinnerId");
+
+                    b.HasIndex("CreatorId", "ClientRequestId")
+                        .IsUnique()
+                        .HasFilter("[ClientRequestId] IS NOT NULL");
 
                     b.HasIndex("GameId", "MatchDate");
 

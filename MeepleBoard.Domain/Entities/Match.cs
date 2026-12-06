@@ -61,6 +61,25 @@ namespace MeepleBoard.Domain.Entities
             CreatorId = userId;
         }
 
+        /// <summary>
+        /// Idempotency: the key the app keeps for one draft across every attempt to save it, unique per creator (database
+        /// index), and the fingerprint of that request so a repeat with other data is told apart. Null for older matches
+        /// and for clients that do not send a key.
+        /// </summary>
+        public Guid? ClientRequestId { get; private set; }
+
+        [MaxLength(64)]
+        public string? ClientRequestFingerprint { get; private set; }
+
+        public void SetClientRequest(Guid clientRequestId, string fingerprint)
+        {
+            if (clientRequestId == Guid.Empty) throw new ArgumentException("Chave do pedido inválida.");
+            if (fingerprint is not { Length: 64 }) throw new ArgumentException("Impressão do pedido inválida.");
+            if (ClientRequestId.HasValue) throw new InvalidOperationException("A chave do pedido já foi atribuída.");
+            ClientRequestId = clientRequestId;
+            ClientRequestFingerprint = fingerprint;
+        }
+
         [Required]
         public DateTime MatchDate { get; private set; }
 

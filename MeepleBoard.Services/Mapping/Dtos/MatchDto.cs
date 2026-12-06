@@ -4,6 +4,10 @@ namespace MeepleBoard.Services.DTOs
 {
     public class MatchDto
     {
+        /// <summary>True when a repeated create request returned the match already saved (idempotency); never serialized.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool Replayed { get; set; }
+
         public Guid Id { get; init; } = Guid.NewGuid();
         public Guid? CreatorId { get; init; }
 

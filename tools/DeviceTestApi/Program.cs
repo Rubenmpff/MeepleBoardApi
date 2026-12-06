@@ -158,6 +158,13 @@ public static class DeviceDatabase {
                 || expansionsTable.ForeignKeys.Single(k => k.PrincipalTable == "Games").OnDelete != ReferentialAction.Restrict
                 || matchRecords.UpOperations[2] is not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation { Table: "MatchExpansions" })
                 throw new Exception("Unexpected match records migration changes");
+            // Idempotent registration: two nullable columns on Matches and one unique index filtered to rows with a key.
+            // Existing matches keep null (no key); nothing else changes.
+            var clientRequest = migrations.CreateMigration(migrations.Migrations["20261206194708_AddMatchClientRequest"], review.Database.ProviderName!);
+            var requestColumns = clientRequest.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.AddColumnOperation>().Select(c => $"{c.Table}.{c.Name}:{c.IsNullable}").OrderBy(n => n).ToArray();
+            if (clientRequest.UpOperations.Count != 3 || !requestColumns.SequenceEqual(new[] { "Matches.ClientRequestFingerprint:True", "Matches.ClientRequestId:True" })
+                || clientRequest.UpOperations[2] is not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation { Table: "Matches", IsUnique: true, Filter: "[ClientRequestId] IS NOT NULL" })
+                throw new Exception("Unexpected idempotent registration migration changes");
             var sql = review.GetService<IMigrator>().GenerateScript("20260824063025_OptimizeGameSearchTokenKey");
             // EF drops only a possible default constraint on this exact column before widening it.
             const string approvedDefaultDrop = "IF @var IS NOT NULL EXEC(N'ALTER TABLE [MatchJournalEntries] DROP CONSTRAINT [' + @var + '];');";
@@ -175,7 +182,7 @@ public static class DeviceDatabase {
                 "REFERENCES [Games] ([Id]) ON DELETE NO ACTION"];
             var auditedSql = approvedResourceKeys.Aggregate(sql.Replace(approvedDefaultDrop, ""), (text, clause) => text.Replace(clause, ""));
             if (auditedSql.Contains("DROP ") || auditedSql.Contains("UPDATE [Matches]") || auditedSql.Contains("DELETE ")) throw new Exception("Unexpected destructive migration SQL");
-            Console.WriteLine("Migration audit passed: model matches snapshot; match expansions table and deferred-rating column (5.1); nullable CreatorId, one filtered index and nullable rating widened to float, four nullable outcome columns, two session close-time columns, two new resource tables, two nullable resource columns, four nullable game sheet columns, a nullable planned game (set null on delete), a nullable duration method, an off-by-default duration sharing preference, two rating counts and the experience publication and report tables, and the blocks, people/photo reports and suspension columns.");
+            Console.WriteLine("Migration audit passed: model matches snapshot; idempotent registration key (two nullable columns, one filtered unique index); match expansions table and deferred-rating column (5.1); nullable CreatorId, one filtered index and nullable rating widened to float, four nullable outcome columns, two session close-time columns, two new resource tables, two nullable resource columns, four nullable game sheet columns, a nullable planned game (set null on delete), a nullable duration method, an off-by-default duration sharing preference, two rating counts and the experience publication and report tables, and the blocks, people/photo reports and suspension columns.");
             if (Environment.GetCommandLineArgs().Contains("--audit-only")) return;
         }
         // All SQL access derives from the same validated exclusive test connection.

@@ -163,8 +163,11 @@ namespace MeepleBoardApi.Controllers
             try
             {
                 var created = await _matchService.CreateAsync(dto, userId, cancellationToken);
+                // A repeated request (same key and data) gets the match already saved, as it was first answered.
+                if (created.Replayed) Response.Headers["Idempotent-Replayed"] = "true";
                 return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
             }
+            catch (MeepleBoard.Services.Implementations.MatchRequestConflictException ex) { return Conflict(new { message = this.Of(ex), code = "requestKeyReused", matchId = ex.MatchId }); }
             catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
             catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
             catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
