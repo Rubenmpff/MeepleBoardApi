@@ -201,6 +201,57 @@ await Check("shared classification distinguishes third-person victory, partial d
     return Task.CompletedTask;
 });
 
+// ── Stage 5.1: «Avaliar depois», «por indicar» and the expansions of a match (EXP01) ──
+await Check("«Avaliar depois»: no rating now, a diary entry waiting for it, all in one save", async () => {
+    var f = new Fixture(); var dto = f.Make(rating: null, deferred: true, notes: "Para avaliar com calma");
+    var response = await f.Service.CreateAsync(dto, f.UserId);
+    Assert(f.Saved == 1 && f.Entries.Single().RatingDeferred && f.Entries.Single().PersonalRating == null);
+    Assert(response.RatingDeferred && response.PersonalRating == null);
+});
+await Check("a rating and «Avaliar depois» together, or neither, are refused before any write", async () => {
+    foreach (var (rating, deferred) in new (double?, bool?)[] { (7, true), (null, false), (null, null) }) {
+        var f = new Fixture();
+        try { await f.Service.CreateAsync(f.Make(rating: rating, deferred: deferred), f.UserId); throw new Exception("Expected rejection"); }
+        catch (ArgumentException) { Assert(f.Calls == 0 && f.Saved == 0); }
+    }
+});
+await Check("«por indicar» duration is stored without minutes", async () => {
+    var f = new Fixture(); var response = await f.Service.CreateAsync(f.Make(method: "Pending"), f.UserId);
+    Assert(f.Match!.DurationMethod == MeepleBoard.Domain.Enums.DurationMethod.Pending && response.DurationMethod == "Pending" && response.DurationInMinutes == null);
+});
+await Check("expansions are stored with the match in the same save and read back by name", async () => {
+    var f = new Fixture(); var b = f.Expansion("Expansão B"); var a = f.Expansion("Expansão A");
+    var response = await f.Service.CreateAsync(f.Make(expansions: new() { b.Id, a.Id }), f.UserId);
+    Assert(f.Saved == 1 && f.Staged.Count == 0 && f.Stored[f.Match!.Id].Count == 2);
+    Assert(response.Expansions.Select(e => e.Name).SequenceEqual(new[] { "Expansão A", "Expansão B" }));
+    var read = await f.Service.GetByIdAsync(f.Match.Id, f.UserId);
+    Assert(read!.Expansions.Count == 2 && read.Expansions.All(e => e.Id == a.Id || e.Id == b.Id));
+});
+await Check("an expansion of another game, a repeat or an unknown game is refused and nothing is stored", async () => {
+    var other = new Game("Outro jogo", "", null);
+    foreach (var make in new Func<Fixture, List<Guid>>[] { f => new() { f.Expansion("De outro jogo", other).Id }, f => { var e = f.Expansion("Repetida"); return new() { e.Id, e.Id }; }, _ => new() { Guid.NewGuid() } }) {
+        var f = new Fixture(); var ids = make(f);
+        try { await f.Service.CreateAsync(f.Make(expansions: ids), f.UserId); throw new Exception("Expected rejection"); }
+        catch (ArgumentException) { Assert(f.Match == null && f.Saved == 0 && f.Stored.Count == 0); }
+    }
+});
+await Check("only the creator corrects the expansions later; an empty list removes them", async () => {
+    var f = new Fixture(); var a = f.Expansion("A"); var b = f.Expansion("B"); var other = Guid.NewGuid();
+    await f.Service.CreateAsync(f.Make(other: other, expansions: new() { a.Id }), f.UserId);
+    try { await f.Service.UpdateExpansionsAsync(f.Match!.Id, other, new[] { b.Id }); throw new Exception("Expected refusal"); }
+    catch (UnauthorizedAccessException) { Assert(f.Stored[f.Match.Id].SequenceEqual(new[] { a.Id })); }
+    await f.Service.UpdateExpansionsAsync(f.Match.Id, f.UserId, new[] { b.Id, a.Id });
+    Assert(f.Stored[f.Match.Id].Count == 2);
+    await f.Service.UpdateExpansionsAsync(f.Match.Id, f.UserId, Array.Empty<Guid>());
+    Assert(f.Stored[f.Match.Id].Count == 0 && (await f.Service.GetByIdAsync(f.Match.Id, f.UserId))!.Expansions.Count == 0);
+});
+await Check("older matches have no expansions and no deferral: nothing is invented", async () => {
+    var f = new Fixture(); await f.Service.CreateAsync(f.Request(null), f.UserId);
+    var read = await f.Service.GetByIdAsync(f.Match!.Id, f.UserId);
+    Assert(read!.Expansions.Count == 0 && !read.RatingDeferred && read.DurationMethod == null);
+    Assert(System.Text.Json.JsonSerializer.Deserialize<CreateMatchDto>("{\"playerIds\":[]}")!.ExpansionIds == null);
+});
+
 var ruleOwner = Guid.NewGuid();
 var ruleFriend = Guid.NewGuid();
 (GameSessionService Service, List<GameSession> Sessions, List<GameSessionPlayer> Links) SessionRules(bool acceptedFriend = true) {
@@ -310,6 +361,11 @@ class Fixture {
             "AddAsync" => AddMatch((Match)a![0]!),
             "SaveChangesAsync" => Save(),
             "GetByIdAsync" => new ValueTask<Match?>(Match),
+            "UpdateAsync" => Task.CompletedTask,
+            // Expansions are staged and only stored by the save, as EF does.
+            "SetExpansionsAsync" => Stage((Guid)a![0]!, (IReadOnlyCollection<Guid>)a[1]!),
+            "GetExpansionsAsync" => Task.FromResult<IReadOnlyList<MatchExpansion>>(((IReadOnlyCollection<Guid>)a![0]!)
+                .SelectMany(id => Stored.GetValueOrDefault(id, new()).Select(x => Row(id, x))).ToList()),
             _ => throw new Exception(m.Name)
         });
         var players = Proxy<IMatchPlayerRepository>((m, a) => {
@@ -318,6 +374,7 @@ class Fixture {
         });
         var games = Proxy<IGameRepository>((m, a) => m.Name switch {
             "GetByIdAsync" => Task.FromResult<Game?>(Game),
+            "GetByIdsAsync" => Task.FromResult<IReadOnlyList<Game>>(Known.Where(g => ((IEnumerable<Guid>)a![0]!).Contains(g.Id)).ToList()),
             // Registration recalculates the game's MeepleBoard rating through the single routine.
             "RecomputeMeepleBoardRatingAsync" => Task.FromResult(true),
             "UpdateAsync" => Task.CompletedTask,
@@ -335,7 +392,23 @@ class Fixture {
     }
     Task AddEntry(MatchJournalEntry entry) { Entries.Add(entry); Match!.JournalEntries.Add(entry); return Task.CompletedTask; }
     Task AddMatch(Match match) { Match = match; return Task.CompletedTask; }
-    Task<int> Save() { Saved++; return Task.FromResult(1); }
+    Task<int> Save() { Saved++; foreach (var (id, ids) in Staged) Stored[id] = ids.ToList(); Staged.Clear(); return Task.FromResult(1); }
+    public Dictionary<Guid, List<Guid>> Staged = new(), Stored = new();
+    public List<Game> Known = new();
+    Task Stage(Guid id, IReadOnlyCollection<Guid> ids) { Staged[id] = ids.ToList(); return Task.CompletedTask; }
+    MatchExpansion Row(Guid matchId, Guid expansionId) {
+        var row = new MatchExpansion(matchId, expansionId);
+        typeof(MatchExpansion).GetProperty("Expansion")!.SetValue(row, Known.Single(g => g.Id == expansionId));
+        return row;
+    }
+    /// <summary>An expansion of the fixture game (or of another game), known to the game repository.</summary>
+    public Game Expansion(string name, Game? of = null) { var e = new Game(name, "", null); e.SetBaseGame(of ?? Game); Known.Add(e); return e; }
+    /// <summary>A valid solo request (or with a second player and a winner), changed only where the test says.</summary>
+    public CreateMatchDto Make(double? rating = 7.5, bool? deferred = null, string? method = null, List<Guid>? expansions = null, Guid? other = null, string? notes = null) => new() {
+        GameId = Game.Id, GameName = Game.Name, PersonalRating = rating, RatingDeferred = deferred, MatchDate = DateTime.UtcNow.AddMinutes(-1),
+        PlayerIds = other.HasValue ? new() { UserId, other.Value } : new() { UserId }, IsSoloGame = !other.HasValue,
+        WinnerId = other.HasValue ? UserId : null, DurationMethod = method, ExpansionIds = expansions, Notes = notes
+    };
     public CreateMatchDto Request(List<CreateMatchPlayerScoreDto>? scores, Guid? other = null) => new() {
         GameId = Game.Id, GameName = Game.Name, PersonalRating = 7.5, MatchDate = DateTime.UtcNow.AddMinutes(-1),
         PlayerIds = other.HasValue ? new() { UserId, other.Value } : new() { UserId },

@@ -1,4 +1,4 @@
-﻿using MeepleBoard.CrossCutting.Security;
+using MeepleBoard.CrossCutting.Security;
 using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Mapping.Dtos;
@@ -203,6 +203,22 @@ namespace MeepleBoardApi.Controllers
             try
             {
                 await _matchService.UpdateDurationAsync(id, User.GetUserId(), dto.DurationInMinutes, dto.DurationMethod, cancellationToken);
+                return NoContent();
+            }
+            catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+        }
+
+        /// <summary>Corrects the expansions used in a match (EXP01); an empty list removes them. Creator only.</summary>
+        [HttpPatch("{id:guid}/expansions")]
+        [Authorize]
+        public async Task<ActionResult> UpdateExpansions(Guid id, [FromBody] UpdateMatchExpansionsDto dto, CancellationToken cancellationToken)
+        {
+            if (dto?.ExpansionIds == null) return BadRequest(new { message = "Os dados são obrigatórios." });
+            try
+            {
+                await _matchService.UpdateExpansionsAsync(id, User.GetUserId(), dto.ExpansionIds, cancellationToken);
                 return NoContent();
             }
             catch (UnauthorizedAccessException) { return Forbid(); }

@@ -1,4 +1,4 @@
-﻿using AutoMapper;
+using AutoMapper;
 using Hangfire;
 using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Enums;
@@ -70,14 +70,14 @@ namespace MeepleBoard.Services.Implementations
         {
             if (viewerId == Guid.Empty) throw new UnauthorizedAccessException();
             var matches = await _matchRepository.GetPageForUserAsync(viewerId, pageIndex, pageSize, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            return await WithExpansionsAsync(_mapper.Map<List<MatchDto>>(matches), cancellationToken);
         }
 
         public async Task<IEnumerable<MatchDto>> GetRecentMatchesAsync(
             int count, CancellationToken cancellationToken = default)
         {
             var matches = await _matchRepository.GetRecentMatchesSinceAsync(count, cancellationToken: cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            return await WithExpansionsAsync(_mapper.Map<List<MatchDto>>(matches), cancellationToken);
         }
 
         // ✅ Usa projecção directa — 1 linha SQL, sem carregar entidades
@@ -119,6 +119,7 @@ namespace MeepleBoard.Services.Implementations
             RequireParticipant(match, viewerId);
             var dto = _mapper.Map<MatchDto>(match);
             ApplyViewerExperience(dto, match.JournalEntries.FirstOrDefault(e => e.UserId == viewerId), match.JournalEntries.Count > 0, viewerId);
+            await WithExpansionsAsync(new[] { dto }, cancellationToken);
             return dto;
         }
 
@@ -154,7 +155,7 @@ namespace MeepleBoard.Services.Implementations
         {
             await ValidateUserExistsAsync(userId, cancellationToken);
             var matches = await _matchRepository.GetByUserIdAsync(userId, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            return await WithExpansionsAsync(_mapper.Map<List<MatchDto>>(matches), cancellationToken);
         }
 
         public async Task<IEnumerable<MatchDto>> GetByGameIdAsync(
@@ -162,7 +163,7 @@ namespace MeepleBoard.Services.Implementations
         {
             await ValidateGameExistsAsync(gameId, cancellationToken);
             var matches = await _matchRepository.GetByGameIdAsync(gameId, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            return await WithExpansionsAsync(_mapper.Map<List<MatchDto>>(matches), cancellationToken);
         }
 
         // ✅ Usa projecção directa no repositório
@@ -180,7 +181,7 @@ namespace MeepleBoard.Services.Implementations
                 var anyEntry = ownEntry != null || (await _campaignRepository.GetJournalEntriesForMatchAsync(item.Id, cancellationToken)).Count > 0;
                 ApplyViewerExperience(item, ownEntry, anyEntry, userId);
             }
-            return result;
+            return await WithExpansionsAsync(result, cancellationToken);
         }
 
         /// <summary>
@@ -192,7 +193,12 @@ namespace MeepleBoard.Services.Implementations
         /// </summary>
         public static void ApplyViewerExperience(MatchDto dto, MatchJournalEntry? ownEntry, bool anyEntry, Guid viewerId)
         {
-            if (ownEntry != null) { dto.PersonalRating = ownEntry.PersonalRating; dto.Tags = ownEntry.Tags; return; }
+            if (ownEntry != null)
+            {
+                dto.PersonalRating = ownEntry.PersonalRating; dto.Tags = ownEntry.Tags;
+                dto.RatingDeferred = ownEntry.RatingDeferred && !ownEntry.PersonalRating.HasValue;
+                return;
+            }
             if (!anyEntry && dto.CreatorId is { } creator && creator == viewerId) return; // legacy value, written by the viewer
             dto.PersonalRating = null; dto.Tags = null;
         }
@@ -215,7 +221,10 @@ namespace MeepleBoard.Services.Implementations
         {
             if (userId == Guid.Empty) throw new ArgumentException("ID do utilizador inválido.");
             var matches = await _matchRepository.GetPendingJournalMatchesForUserAsync(userId, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            var result = _mapper.Map<List<MatchDto>>(matches);
+            foreach (var (dto, match) in result.Zip(matches))
+                ApplyViewerExperience(dto, match.JournalEntries.FirstOrDefault(e => e.UserId == userId), match.JournalEntries.Count > 0, userId);
+            return await WithExpansionsAsync(result, cancellationToken);
         }
 
         public async Task CloseJournalAsync(
@@ -264,7 +273,11 @@ namespace MeepleBoard.Services.Implementations
             if (authenticatedUserId == Guid.Empty)
                 throw new ArgumentException("Utilizador autenticado inválido.");
 
-            MatchJournalEntry.ValidateRating(dto.PersonalRating, required: true);
+            // The rating is given now, or deliberately left for later («Avaliar depois», C5) — never both, never neither.
+            var ratingDeferred = dto.RatingDeferred == true;
+            if (ratingDeferred && dto.PersonalRating.HasValue)
+                throw new ArgumentException("Avalia agora ou deixa para depois, não as duas coisas.");
+            MatchJournalEntry.ValidateRating(dto.PersonalRating, required: !ratingDeferred);
             if (dto.GameSessionId.HasValue && dto.IsSoloGame)
                 throw new ArgumentException("Não são permitidas partidas Solo dentro de sessões.");
 
@@ -316,6 +329,7 @@ namespace MeepleBoard.Services.Implementations
                 await MatchCompany.RequireOutsideSessionAsync(authenticatedUserId, playerIds, dto.CampaignId, _friendships, _campaignRepository, cancellationToken);
 
             var game = await ValidateOrFetchGameAsync(dto.GameId, dto.GameName, cancellationToken);
+            var expansionIds = await ValidateExpansionsAsync(game, dto.ExpansionIds, cancellationToken);
 
             if (dto.GameSessionId is not null)
             {
@@ -395,26 +409,23 @@ namespace MeepleBoard.Services.Implementations
                 await _matchPlayerRepository.AddAsync(mp, cancellationToken);
             }
 
-            await _matchRepository.SaveChangesAsync(cancellationToken);
-
-            // ── Espelhar a avaliação do criador para o diário (MatchJournalEntry) ──
-            // Match.PersonalRating/Tags remain legacy convenience copies; personal notes are never copied.
-            // The previous Match.PersonalRating/Notes/Tags convenience copy
-            // de conveniência no próprio registo da partida. A fonte de verdade para
-            // "o que os outros jogadores acharam" e para o MeepleBoardScore do jogo
-            // é sempre o MatchJournalEntry — sem isto, a avaliação dada aqui no
-            // registo nunca entrava na média do jogo nem aparecia aos outros jogadores.
-            if (dto.PersonalRating.HasValue ||
+            // The creator's diary entry is the source of truth for their rating (Match.PersonalRating/Tags remain legacy
+            // convenience copies; personal notes are never copied). «Avaliar depois» keeps an entry without a rating.
+            if (dto.PersonalRating.HasValue || ratingDeferred ||
                 !string.IsNullOrWhiteSpace(dto.Notes) ||
                 !string.IsNullOrWhiteSpace(dto.Tags))
             {
                 var entry = new MatchJournalEntry(match.Id, authenticatedUserId);
                 entry.Update(dto.PersonalRating, dto.Notes, dto.Tags);
+                if (ratingDeferred) entry.DeferRating();
                 await _campaignRepository.AddJournalEntryAsync(entry, cancellationToken);
-                await _campaignRepository.SaveChangesAsync(cancellationToken);
-
-                await _gameRepository.RecomputeMeepleBoardRatingAsync(game.Id, cancellationToken);
             }
+            await _matchRepository.SetExpansionsAsync(match.Id, expansionIds, cancellationToken);
+
+            // One save: the match, its players, the diary entry and the expansions are stored together or not at all.
+            await _matchRepository.SaveChangesAsync(cancellationToken);
+            if (dto.PersonalRating.HasValue)
+                await _gameRepository.RecomputeMeepleBoardRatingAsync(game.Id, cancellationToken);
 
             // ✅ Recarrega com GetByIdAsync — tem todos os includes necessários
             var created = await _matchRepository.GetByIdAsync(match.Id, cancellationToken)
@@ -435,7 +446,41 @@ namespace MeepleBoard.Services.Implementations
                         match.Id, game.Name, tokens, cancellationToken);
             }
 
-            return _mapper.Map<MatchDto>(created);
+            var result = _mapper.Map<MatchDto>(created);
+            ApplyViewerExperience(result, created.JournalEntries.FirstOrDefault(e => e.UserId == authenticatedUserId), created.JournalEntries.Count > 0, authenticatedUserId);
+            await WithExpansionsAsync(new[] { result }, cancellationToken);
+            return result;
+        }
+
+        /* ── Expansões (EXP01) ──────────────────────────────────────────────── */
+
+        /// <summary>The requested expansions, checked against the match's game: each one of its expansions, no repeats.</summary>
+        private async Task<IReadOnlyList<Guid>> ValidateExpansionsAsync(Game game, IReadOnlyCollection<Guid>? requested, CancellationToken cancellationToken)
+        {
+            if (requested == null || requested.Count == 0) return Array.Empty<Guid>();
+            var found = await _gameRepository.GetByIdsAsync(requested.Distinct().ToList(), cancellationToken);
+            return MatchExpansion.Validate(game, requested, found);
+        }
+
+        private async Task<IEnumerable<MatchDto>> WithExpansionsAsync(IReadOnlyCollection<MatchDto> dtos, CancellationToken cancellationToken)
+        {
+            var rows = await _matchRepository.GetExpansionsAsync(dtos.Select(d => d.Id).ToList(), cancellationToken);
+            foreach (var dto in dtos)
+                dto.Expansions = rows.Where(r => r.MatchId == dto.Id && r.Expansion != null)
+                    .Select(r => new MatchExpansionDto(r.ExpansionId, r.Expansion!.Name, r.Expansion.ImageUrl))
+                    .OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            return dtos;
+        }
+
+        /// <summary>Corrects the expansions of a match later. Same permission as editing the match: its creator.</summary>
+        public async Task UpdateExpansionsAsync(Guid matchId, Guid userId, IReadOnlyCollection<Guid> expansionIds, CancellationToken cancellationToken = default)
+        {
+            var match = await _matchRepository.GetByIdAsync(matchId, cancellationToken) ?? throw new KeyNotFoundException("Partida não encontrada.");
+            RequireCreator(match, userId);
+            var game = await _gameRepository.GetByIdAsync(match.GameId, cancellationToken) ?? throw new KeyNotFoundException("Jogo não encontrado.");
+            var ids = await ValidateExpansionsAsync(game, expansionIds, cancellationToken);
+            await _matchRepository.SetExpansionsAsync(matchId, ids, cancellationToken);
+            await _matchRepository.SaveChangesAsync(cancellationToken);
         }
 
         /* ── Legacy ─────────────────────────────────────────────────────────── */
@@ -479,6 +524,15 @@ namespace MeepleBoard.Services.Implementations
             match.SetMatchDate(matchDto.MatchDate);
             match.UpdateMatchDetails(matchDto.Location, matchDto.ScoreSummary, matchDto.DurationInMinutes);
             if (matchDto.DurationMethod != null) match.SetDuration(matchDto.DurationInMinutes, ParseDurationMethod(matchDto.DurationMethod));
+            // Expansions: as sent; when not sent they stay, unless the game changed and they belong to the old one.
+            if (matchDto.ExpansionIds != null || previousGameId != match.GameId)
+            {
+                var game = await _gameRepository.GetByIdAsync(match.GameId, cancellationToken) ?? throw new KeyNotFoundException("Jogo não encontrado.");
+                var ids = matchDto.ExpansionIds ?? (await _matchRepository.GetExpansionsAsync(new[] { match.Id }, cancellationToken)).Select(e => e.ExpansionId).ToList();
+                if (matchDto.ExpansionIds == null && ids.Count > 0)
+                    throw new ArgumentException("As expansões indicadas são de outro jogo: indica as expansões do novo jogo.");
+                await _matchRepository.SetExpansionsAsync(match.Id, await ValidateExpansionsAsync(game, ids, cancellationToken), cancellationToken);
+            }
             await _matchRepository.UpdateAsync(match, cancellationToken);
             var saved = await _matchRepository.SaveChangesAsync(cancellationToken);
             // Moving the match to another game moves its ratings with it.

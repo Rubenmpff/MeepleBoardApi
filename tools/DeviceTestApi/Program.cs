@@ -147,6 +147,17 @@ public static class DeviceDatabase {
                 || photosTable.ForeignKeys.Count != 1 || photosTable.ForeignKeys[0].PrincipalTable != "MatchExperiencePublications" || photosTable.ForeignKeys[0].OnDelete != ReferentialAction.Cascade
                 || publicationPhotos.UpOperations[1] is not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation { Table: "PublicationPhotos", IsUnique: true })
                 throw new Exception("Unexpected publication photos migration changes");
+            // Stage 5.1: «Avaliar depois» is a new column, false for every existing diary entry; expansions used in a match are a
+            // new table that goes with its match and never deletes a game. No existing row is changed.
+            var matchRecords = migrations.CreateMigration(migrations.Migrations["20261206091710_AddMatchExpansionsAndDeferredRating"], review.Database.ProviderName!);
+            var deferredColumn = matchRecords.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.AddColumnOperation>().SingleOrDefault();
+            var expansionsTable = matchRecords.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.CreateTableOperation>().SingleOrDefault();
+            if (matchRecords.UpOperations.Count != 3 || deferredColumn is not { Table: "MatchJournalEntries", Name: "RatingDeferred", IsNullable: false, DefaultValue: false }
+                || expansionsTable is not { Name: "MatchExpansions" } || expansionsTable.ForeignKeys.Count != 2
+                || expansionsTable.ForeignKeys.Single(k => k.PrincipalTable == "Matches").OnDelete != ReferentialAction.Cascade
+                || expansionsTable.ForeignKeys.Single(k => k.PrincipalTable == "Games").OnDelete != ReferentialAction.Restrict
+                || matchRecords.UpOperations[2] is not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation { Table: "MatchExpansions" })
+                throw new Exception("Unexpected match records migration changes");
             var sql = review.GetService<IMigrator>().GenerateScript("20260824063025_OptimizeGameSearchTokenKey");
             // EF drops only a possible default constraint on this exact column before widening it.
             const string approvedDefaultDrop = "IF @var IS NOT NULL EXEC(N'ALTER TABLE [MatchJournalEntries] DROP CONSTRAINT [' + @var + '];');";
@@ -159,10 +170,12 @@ public static class DeviceDatabase {
                 "REFERENCES [Games] ([Id]) ON DELETE SET NULL",
                 // A publication goes with its diary entry; reports go with the publication.
                 "REFERENCES [Matches] ([Id]) ON DELETE CASCADE", "REFERENCES [AspNetUsers] ([Id]) ON DELETE CASCADE",
-                "REFERENCES [MatchJournalEntries] ([Id]) ON DELETE CASCADE", "REFERENCES [MatchExperiencePublications] ([Id]) ON DELETE CASCADE"];
+                "REFERENCES [MatchJournalEntries] ([Id]) ON DELETE CASCADE", "REFERENCES [MatchExperiencePublications] ([Id]) ON DELETE CASCADE",
+                // An expansion used in a match: a game in use cannot be deleted (stage 5.1).
+                "REFERENCES [Games] ([Id]) ON DELETE NO ACTION"];
             var auditedSql = approvedResourceKeys.Aggregate(sql.Replace(approvedDefaultDrop, ""), (text, clause) => text.Replace(clause, ""));
             if (auditedSql.Contains("DROP ") || auditedSql.Contains("UPDATE [Matches]") || auditedSql.Contains("DELETE ")) throw new Exception("Unexpected destructive migration SQL");
-            Console.WriteLine("Migration audit passed: model matches snapshot; nullable CreatorId, one filtered index and nullable rating widened to float, four nullable outcome columns, two session close-time columns, two new resource tables, two nullable resource columns, four nullable game sheet columns, a nullable planned game (set null on delete), a nullable duration method, an off-by-default duration sharing preference, two rating counts and the experience publication and report tables, and the blocks, people/photo reports and suspension columns.");
+            Console.WriteLine("Migration audit passed: model matches snapshot; match expansions table and deferred-rating column (5.1); nullable CreatorId, one filtered index and nullable rating widened to float, four nullable outcome columns, two session close-time columns, two new resource tables, two nullable resource columns, four nullable game sheet columns, a nullable planned game (set null on delete), a nullable duration method, an off-by-default duration sharing preference, two rating counts and the experience publication and report tables, and the blocks, people/photo reports and suspension columns.");
             if (Environment.GetCommandLineArgs().Contains("--audit-only")) return;
         }
         // All SQL access derives from the same validated exclusive test connection.

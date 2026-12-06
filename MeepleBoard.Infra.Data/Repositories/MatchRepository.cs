@@ -1,4 +1,4 @@
-﻿using MeepleBoard.Domain.Entities;
+using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Infra.Data.Context;
 using Microsoft.EntityFrameworkCore;
@@ -59,9 +59,10 @@ namespace MeepleBoard.Infra.Data.Repositories
         {
             return await _context.Matches
                 .Where(m =>
-                    m.JournalStatus == MatchJournalStatus.Open &&
                     m.MatchPlayers.Any(mp => mp.UserId == userId) &&
-                    !m.JournalEntries.Any(e => e.UserId == userId && e.PersonalRating != null))
+                    !m.JournalEntries.Any(e => e.UserId == userId && e.PersonalRating != null) &&
+                    // Open diaries, and the ratings this person chose to give later («Avaliar depois»), also once closed.
+                    (m.JournalStatus == MatchJournalStatus.Open || m.JournalEntries.Any(e => e.UserId == userId && e.RatingDeferred)))
                 .Include(m => m.Game)
                 .Include(m => m.MatchPlayers).ThenInclude(mp => mp.User)
                 .Include(m => m.JournalEntries)
@@ -257,6 +258,21 @@ namespace MeepleBoard.Infra.Data.Repositories
 
         public async Task AddAsync(Match match, CancellationToken cancellationToken = default)
             => await _context.Matches.AddAsync(match, cancellationToken);
+
+        public async Task<IReadOnlyList<MatchExpansion>> GetExpansionsAsync(IReadOnlyCollection<Guid> matchIds, CancellationToken cancellationToken = default)
+        {
+            if (matchIds.Count == 0) return Array.Empty<MatchExpansion>();
+            return await _context.MatchExpansions.AsNoTracking().Include(x => x.Expansion)
+                .Where(x => matchIds.Contains(x.MatchId)).ToListAsync(cancellationToken);
+        }
+
+        public async Task SetExpansionsAsync(Guid matchId, IReadOnlyCollection<Guid> expansionIds, CancellationToken cancellationToken = default)
+        {
+            var current = await _context.MatchExpansions.Where(x => x.MatchId == matchId).ToListAsync(cancellationToken);
+            _context.MatchExpansions.RemoveRange(current.Where(x => !expansionIds.Contains(x.ExpansionId)));
+            foreach (var id in expansionIds.Where(id => current.All(x => x.ExpansionId != id)))
+                await _context.MatchExpansions.AddAsync(new MatchExpansion(matchId, id), cancellationToken);
+        }
 
         public async Task UpdateAsync(Match match, CancellationToken cancellationToken = default)
         {

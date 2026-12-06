@@ -398,6 +398,9 @@ public class Fixture
             "GetPendingJournalMatchesForUserAsync" => Task.FromResult<IReadOnlyList<Match>>(Store.Values.Where(x => x.MatchPlayers.Any(p => p.UserId == (Guid)args![0]!) && !x.JournalEntries.Any(e => e.UserId == (Guid)args![0]! && e.PersonalRating != null)).ToList()),
             "DeleteAsync" => Delete((Guid)args![0]!),
             "AddAsync" => Add((Match)args![0]!),
+            // Expansions are covered by MatchRecords.Tests and PlayerScores.Tests: these fixture matches have none.
+            "GetExpansionsAsync" => Task.FromResult<IReadOnlyList<MatchExpansion>>(Array.Empty<MatchExpansion>()),
+            "SetExpansionsAsync" => Task.CompletedTask,
             _ => Default(m.ReturnType)
         });
         Journals = Stub.Create<ICampaignRepository>((m, args) => m.Name switch {

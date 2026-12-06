@@ -25,7 +25,9 @@ public static class DisposableFixture {
     public sealed record LegacyMatch(string Game, List<Guid> Players, Guid? Creator, double? Rating, string? Tags);
     public sealed record RankingFixtureEdit(Guid MatchId,string Kind,string Value);
     public sealed record ShareCardPeople(Guid Author, Guid Participant);
+    public sealed record MatchRecordsPeople(Guid Author);
     const string CardGamePrefix = ResourcePrefix + "share-card/";
+    const string MatchRecordsPrefix = ResourcePrefix + "match-records/";
     public sealed record Recorded(Guid Id, string Label, DateTime CreatedAt, bool Keep = false);
 
     static string Password() => "aA1!" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
@@ -222,6 +224,21 @@ public static class DisposableFixture {
             return Results.Ok(new { ids, gameId = game.Id, longGameId = longGame.Id });
         });
 
+        // Stage 5.1: a new base game with two expansions, and another game with one of its own, for one disposable author.
+        group.MapPost("/match-records-games", async (MatchRecordsPeople r, MeepleBoardDbContext db) => {
+            if ((await Read()).All(p => p.Id != r.Author)) return Results.BadRequest(new { message = "Only disposable people." });
+            var marker = MatchRecordsPrefix + r.Author.ToString("D");
+            var stamp = Guid.NewGuid().ToString("N")[..6];
+            var game = new Game("Mesa das Expansões " + stamp, marker, null, true);
+            var first = new Game("Mesa das Expansões: Primeira " + stamp, marker, null); first.SetBaseGame(game);
+            var second = new Game("Mesa das Expansões: Segunda " + stamp, marker, null); second.SetBaseGame(game);
+            var other = new Game("Outra Mesa " + stamp, marker, null, true);
+            var foreign = new Game("Outra Mesa: Expansão " + stamp, marker, null); foreign.SetBaseGame(other);
+            db.Games.AddRange(game, first, second, other, foreign);
+            await db.SaveChangesAsync();
+            return Results.Ok(new { game = new { id = game.Id, name = game.Name }, first = first.Id, second = second.Id, other = new { id = other.Id, name = other.Name }, foreign = foreign.Id });
+        });
+
         // A match as older versions stored it: rating and tags on the match itself, no diary entries. With or without a
         // known author (CreatorId), between disposable people only.
         group.MapPost("/legacy-match", async (LegacyMatch r, MeepleBoardDbContext db, IGameRepository games) => {
@@ -303,8 +320,9 @@ public static class DisposableFixture {
         await db.RefreshTokens.Where(t => everyone.Contains(t.UserId)).ExecuteDeleteAsync();
         await db.EmailResendLogs.Where(l => everyone.Contains(l.UserId)).ExecuteDeleteAsync();
         foreach (var game in games) await gamesRepository.RecomputeMeepleBoardRatingAsync(game);
-        var cardMarkers = everyone.SelectMany(id => new[]{CardGamePrefix + id.ToString("D"),ResourcePrefix + "rankings/" + id.ToString("D")}).ToArray();
-        // Never remove an existing catalogue game or one still referenced by anyone.
+        var cardMarkers = everyone.SelectMany(id => new[]{CardGamePrefix + id.ToString("D"),ResourcePrefix + "rankings/" + id.ToString("D"),MatchRecordsPrefix + id.ToString("D")}).ToArray();
+        // Never remove an existing catalogue game or one still referenced by anyone. Expansions first: they point to their base game.
+        await db.Games.Where(g => cardMarkers.Contains(g.Description) && g.BaseGameId != null && !g.Matches.Any() && !g.UserGameLibraries.Any()).ExecuteDeleteAsync();
         await db.Games.Where(g => cardMarkers.Contains(g.Description) && !g.Matches.Any() && !g.UserGameLibraries.Any()).ExecuteDeleteAsync();
         foreach (var file in files) { try { await photos.DeleteAsync(file); } catch { /* already gone */ } }
         var removed = new List<Guid>();

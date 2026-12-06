@@ -1,4 +1,4 @@
-﻿using AutoMapper;
+using AutoMapper;
 using MeepleBoard.Domain.Entities;
 using MeepleBoard.Services.DTOs;
 
@@ -25,6 +25,10 @@ namespace MeepleBoard.Services.Mapping.AutoMapper
                 .ForMember(d => d.GameName, o => o.MapFrom(s => s.Game != null ? s.Game.Name : "Jogo Desconhecido"))
                 .ForMember(d => d.WinnerName, o => o.MapFrom(s => s.Winner != null ? s.Winner.UserName : null))
                 .ForMember(d => d.Players, o => o.MapFrom(s => s.MatchPlayers))
+                // Filled by MatchService (separate read) and, for the viewer, from their diary.
+                .ForMember(d => d.Expansions, o => o.Ignore())
+                .ForMember(d => d.ExpansionIds, o => o.Ignore())
+                .ForMember(d => d.RatingDeferred, o => o.Ignore())
                 // ── Diário de partida ────────────────────────────────────────
                 .ForMember(d => d.PersonalRating, o => o.MapFrom(s => s.PersonalRating))
                 .ForMember(d => d.Notes, o => o.Ignore())

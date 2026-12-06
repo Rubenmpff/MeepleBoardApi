@@ -11,6 +11,8 @@ namespace MeepleBoard.Domain.Enums
         /// <summary>The player's estimate.</summary>
         Estimated = 2,
         /// <summary>Explicit «Não sei»: no minutes; never counted.</summary>
-        Unknown = 3
+        Unknown = 3,
+        /// <summary>«Por indicar»: left for later (quick registration); no minutes and not counted until it is filled in.</summary>
+        Pending = 4
     }
 }

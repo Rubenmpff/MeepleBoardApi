@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace MeepleBoard.Services.Mapping.Dtos
 {
@@ -37,7 +37,7 @@ namespace MeepleBoard.Services.Mapping.Dtos
 
         public int? DurationInMinutes { get; init; }
 
-        /// <summary>"Measured", "Estimated" or "Unknown" («Não sei»); absent from older clients.</summary>
+        /// <summary>"Measured", "Estimated", "Unknown" («Não sei») or "Pending" («por indicar»); absent from older clients.</summary>
         public string? DurationMethod { get; init; }
 
         public string? Location { get; init; }
@@ -59,10 +59,16 @@ namespace MeepleBoard.Services.Mapping.Dtos
         /// <summary>
         /// Avaliação pessoal desta partida (0–10, escala BGG).
         /// A média de todas as partidas dá a avaliação pessoal do utilizador para o jogo.
+        /// Obrigatória, exceto com RatingDeferred (validado no serviço).
         /// </summary>
-        [Required(ErrorMessage = "A tua avaliação é obrigatória antes de guardar a partida.")]
         [Range(0, 10, ErrorMessage = "O rating deve estar entre 0 e 10.")]
         public double? PersonalRating { get; init; }
+
+        /// <summary>«Avaliar depois» (C5): no rating now; the match waits in the pending ratings. Absent in older clients.</summary>
+        public bool? RatingDeferred { get; init; }
+
+        /// <summary>Expansions of this game used in the match (EXP01). Absent or empty: none indicated.</summary>
+        public List<Guid>? ExpansionIds { get; init; }
 
         /// <summary>Notas livres sobre a partida.</summary>
         [MaxLength(2000)]

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace MeepleBoard.Domain.Entities
@@ -109,6 +109,19 @@ namespace MeepleBoard.Domain.Entities
         /// Notes and tags can always change. The rating is given once per experience: once saved it is closed —
         /// a different value is refused, and sending none keeps the saved one.
         /// </summary>
+        /// <summary>
+        /// «Avaliar depois» (decision C5): the person chose to rate later. The match stays in their pending ratings —
+        /// also after the diary closes — until they rate it; the rating is then saved once, as any other.
+        /// </summary>
+        public bool RatingDeferred { get; private set; }
+
+        public void DeferRating()
+        {
+            if (PersonalRating.HasValue) throw new InvalidOperationException("Esta partida já foi avaliada.");
+            RatingDeferred = true;
+            Touch();
+        }
+
         public void Update(double? personalRating, string? notes, string? tags)
         {
             ValidateRating(personalRating);
@@ -116,6 +129,7 @@ namespace MeepleBoard.Domain.Entities
                 throw new InvalidOperationException("A tua avaliação desta partida já foi guardada e não pode ser alterada.");
 
             PersonalRating ??= personalRating;
+            if (PersonalRating.HasValue) RatingDeferred = false;
             Notes = notes?.Trim();
             Tags = tags?.Trim();
             Touch();

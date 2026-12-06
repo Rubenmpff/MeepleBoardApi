@@ -1,4 +1,4 @@
-﻿using MeepleBoard.Domain.Entities;
+using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Enums;
 
 namespace MeepleBoard.Domain.Interfaces
@@ -33,6 +33,12 @@ namespace MeepleBoard.Domain.Interfaces
 
         Task AddAsync(Match match, CancellationToken cancellationToken = default);
         Task UpdateAsync(Match match, CancellationToken cancellationToken = default);
+
+        /// <summary>Expansions used in these matches, with their games (read only).</summary>
+        Task<IReadOnlyList<MatchExpansion>> GetExpansionsAsync(IReadOnlyCollection<Guid> matchIds, CancellationToken cancellationToken = default);
+
+        /// <summary>Stages the match's expansions as exactly these (added, kept or removed); saved with the next SaveChanges.</summary>
+        Task SetExpansionsAsync(Guid matchId, IReadOnlyCollection<Guid> expansionIds, CancellationToken cancellationToken = default);
         Task DeleteAsync(Guid id, Guid? gameId = null, CancellationToken cancellationToken = default);
         Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

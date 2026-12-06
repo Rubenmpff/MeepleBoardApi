@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace MeepleBoard.Services.DTOs
 {
@@ -53,6 +53,15 @@ namespace MeepleBoard.Services.DTOs
 
         [MinLength(1, ErrorMessage = "A partida deve ter pelo menos um jogador.")]
         public List<MatchPlayerDto> Players { get; init; } = new();
+
+        /// <summary>Expansions used in this match (EXP01); empty when none were indicated, as in older matches.</summary>
+        public List<MatchExpansionDto> Expansions { get; set; } = new();
+
+        /// <summary>On update only: the expansions as they should be; null leaves them as they are.</summary>
+        public List<Guid>? ExpansionIds { get; init; }
+
+        /// <summary>The viewer chose «Avaliar depois» and has not rated yet («por avaliar»).</summary>
+        public bool RatingDeferred { get; set; }
 
         // ── Diário de partida ────────────────────────────────────────────────
 

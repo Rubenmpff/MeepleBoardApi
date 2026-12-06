@@ -1,4 +1,4 @@
-﻿using MeepleBoard.Domain.Entities;
+using MeepleBoard.Domain.Entities;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -35,6 +35,7 @@ namespace MeepleBoard.Infra.Data.Context
         public DbSet<GameSessionPlayer> GameSessionPlayers { get; set; }
         public DbSet<Match> Matches { get; set; }
         public DbSet<MatchPlayer> MatchPlayers { get; set; }
+        public DbSet<MatchExpansion> MatchExpansions { get; set; }
         public DbSet<UserGameLibrary> UserGameLibraries { get; set; }
         public DbSet<RefreshToken> RefreshTokens { get; set; }
         public DbSet<EmailResendLog> EmailResendLogs { get; set; }
@@ -106,6 +107,15 @@ namespace MeepleBoard.Infra.Data.Context
 
                 b.Property(x => x.Tags)
                     .HasMaxLength(500);
+            });
+
+            // Expansions used in a match: they go with the match; a game in use cannot be deleted.
+            modelBuilder.Entity<MatchExpansion>(b =>
+            {
+                b.HasKey(x => new { x.MatchId, x.ExpansionId });
+                b.HasIndex(x => x.ExpansionId);
+                b.HasOne(x => x.Match).WithMany().HasForeignKey(x => x.MatchId).OnDelete(DeleteBehavior.Cascade);
+                b.HasOne(x => x.Expansion).WithMany().HasForeignKey(x => x.ExpansionId).OnDelete(DeleteBehavior.Restrict);
             });
 
             modelBuilder.Entity<MatchPlayer>(b =>

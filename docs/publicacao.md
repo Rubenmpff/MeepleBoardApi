@@ -19,6 +19,9 @@ Estado conhecido: `origin/develop` = `3af0f8b`; última migração esperada no Q
 
 - `20261019161601_AddFriendRankings`
 - `20261019181810_AddPublicRankingConsent`
+- `20261206091710_AddMatchExpansionsAndDeferredRating` (etapa 5.1: tabela `MatchExpansions` e coluna `MatchJournalEntries.RatingDeferred`; só acrescenta, auditada no arranque do DeviceTests)
+
+O script destas três está em `docs/migracoes/2026-12-registo-expansoes.sql` a partir de `20261019181810_AddPublicRankingConsent`, mas o que vale é o script completo gerado a partir da última migração do QA.
 
 Os endpoints dos rankings existem só no DeviceTests, mas as tabelas fazem parte do modelo e do histórico de migrações. Por isso o script tem de ser gerado de novo, a partir da última migração realmente aplicada no QA, antes de qualquer publicação:
 
@@ -28,7 +31,7 @@ dotnet ef migrations script <última-migração-do-QA> --idempotent \
   --output docs/migracoes/<data>-integracao-idempotente.sql
 ```
 
-Depois, rever o script com os mesmos critérios da tabela abaixo e confirmar que termina em `20261019181810_AddPublicRankingConsent` (18 migrações a partir de `20260823134606`).
+Depois, rever o script com os mesmos critérios da tabela abaixo e confirmar que termina em `20261206091710_AddMatchExpansionsAndDeferredRating` (19 migrações a partir de `20260823134606`).
 
 ## Migrações por aplicar no QA
 

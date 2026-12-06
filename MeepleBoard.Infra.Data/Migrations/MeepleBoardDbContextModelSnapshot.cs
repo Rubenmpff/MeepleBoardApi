@@ -869,15 +869,30 @@ namespace MeepleBoard.Infra.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("GameId");
+
                     b.HasIndex("GameSessionId");
 
                     b.HasIndex("WinnerId");
 
-                    b.HasIndex("GameId");
-
                     b.HasIndex("GameId", "MatchDate");
 
                     b.ToTable("Matches");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExpansion", b =>
+                {
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ExpansionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("MatchId", "ExpansionId");
+
+                    b.HasIndex("ExpansionId");
+
+                    b.ToTable("MatchExpansions");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExperiencePublication", b =>
@@ -948,6 +963,9 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<string>("PhotoUrlsJson")
                         .HasMaxLength(5000)
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("RatingDeferred")
+                        .HasColumnType("bit");
 
                     b.Property<string>("Tags")
                         .HasMaxLength(500)
@@ -1744,6 +1762,25 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("GameSession");
 
                     b.Navigation("Winner");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExpansion", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.Game", "Expansion")
+                        .WithMany()
+                        .HasForeignKey("ExpansionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.Match", "Match")
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Expansion");
+
+                    b.Navigation("Match");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExperiencePublication", b =>

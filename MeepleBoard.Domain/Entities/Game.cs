@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 
@@ -118,6 +118,10 @@ namespace MeepleBoard.Domain.Entities
 
         [NotMapped]
         public bool IsExpansion => BaseGameId.HasValue || BaseGameBggId.HasValue;
+
+        /// <summary>True when this game is an expansion of the given base game (linked by id or by its BGG id).</summary>
+        public bool IsExpansionOf(Game baseGame) =>
+            Id != baseGame.Id && (BaseGameId == baseGame.Id || (BaseGameBggId.HasValue && BaseGameBggId == baseGame.BGGId));
 
         // ─── Métodos de atualização ───────────────────────────────────────────
 

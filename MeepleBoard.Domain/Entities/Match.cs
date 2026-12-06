@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using MeepleBoard.Domain.Enums;
 
@@ -308,7 +308,7 @@ namespace MeepleBoard.Domain.Entities
 
         /// <summary>
         /// Records the duration together with how it was obtained. Measured or estimated needs a positive
-        /// number of minutes; «Não sei» has none. Without a method (older clients) only the minutes change.
+        /// number of minutes; «Não sei» and «por indicar» have none. Without a method (older clients) only the minutes change.
         /// </summary>
         public void SetDuration(int? minutes, DurationMethod? method)
         {
@@ -316,6 +316,8 @@ namespace MeepleBoard.Domain.Entities
                 throw new ArgumentException("Uma duração medida ou estimada tem de ser superior a zero.");
             if (method == Enums.DurationMethod.Unknown && minutes.HasValue)
                 throw new ArgumentException("«Não sei» não tem minutos.");
+            if (method == Enums.DurationMethod.Pending && minutes.HasValue)
+                throw new ArgumentException("Uma duração por indicar não tem minutos.");
             if (DurationInMinutes == minutes && DurationMethod == method) return;
             DurationInMinutes = minutes;
             DurationMethod = method;

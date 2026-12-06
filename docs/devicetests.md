@@ -79,7 +79,7 @@ Em `tools/DeviceTestApi/*.cjs`, com a API DeviceTests a correr:
 | --- | --- |
 | Catálogo e biblioteca | `verify-catalog-search`, `verify-game-paging`, `verify-library-statuses`, `verify-game-page`, `verify-game-friends`, `verify-game-resources` |
 | Sessões | `verify-session-writes`, `-dates`, `-required-friend`, `-invite-friends`, `-match-details`, `-campaign-reading`, `-close`, `-auto-close`, `verify-planned-game-journey` |
-| Partidas, diário e fotografias | `verify-local-photos`, `verify-photo-metadata`, `verify-journal-note`, `verify-publication-photos`, `verify-own-experience`, `verify-ratings-experiences`, `verify-durations` |
+| Partidas, diário e fotografias | `verify-local-photos`, `verify-photo-metadata`, `verify-journal-note`, `verify-publication-photos`, `verify-own-experience`, `verify-ratings-experiences`, `verify-durations`, `verify-match-records` (expansões, «Avaliar depois», «por indicar», partidas antigas) |
 | Estatísticas | `verify-statistics`, `verify-company`, `verify-company-context`, `verify-company-companions` |
 | Contas e comunidade | `verify-auth-recovery`, `verify-login-protection`, `verify-logout-push`, `verify-token-lifetime`, `verify-online-visibility`, `verify-logout-all`, `verify-offline-logout`, `verify-account-flows`, `verify-account-deletion`, `verify-own-account-deletion`, `verify-community` |
 | Rankings e cartão | `verify-friend-rankings`, `verify-world-rankings`, `verify-match-card-export` (lê PNG exportados com `image-metadata.swift`) |

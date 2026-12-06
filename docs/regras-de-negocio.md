@@ -74,7 +74,7 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 **Autoria e edição:**
 
 - `CreatorId` é quem registou. Partidas antigas sem autor ficam sem edição.
-- Só o criador atualiza, elimina, fecha o diário à mão, corrige a duração, corrige o resultado e acrescenta ou remove jogadores.
+- Só o criador atualiza, elimina, fecha o diário à mão, corrige a duração, corrige as expansões, corrige o resultado e acrescenta ou remove jogadores.
 
 **Participantes:**
 
@@ -100,7 +100,7 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 
 **Data:** guardada em UTC, com tolerância de um minuto para o futuro.
 
-**Duração:** `DurationInMinutes` e `DurationMethod` (`Measured`, `Estimated`, `Unknown` = «Não sei»). Medida ou estimativa exige pelo menos 1 minuto; «Não sei» não tem minutos. Sem método: registo anterior à pergunta («método não indicado»); com 0 minutos fica guardado mas nunca conta.
+**Duração:** `DurationInMinutes` e `DurationMethod` (`Measured`, `Estimated`, `Unknown` = «Não sei», `Pending` = «por indicar»). Medida ou estimativa exige pelo menos 1 minuto; «Não sei» e «por indicar» não têm minutos. «Por indicar» é a duração deixada para depois no registo rápido: preenche-se no detalhe (`PATCH /matches/{id}/duration`, só o criador) e até lá não conta. Sem método: registo anterior à pergunta («método não indicado»); com 0 minutos fica guardado mas nunca conta.
 
 **Avaliação no registo:** obrigatória, de 0 a 10 em meios pontos, zero válido. Cria apenas a entrada de diário de quem regista, nunca a dos outros.
 
@@ -113,11 +113,16 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 - `Matches.Notes` é legado: continua guardado e nunca é devolvido; partidas novas não o criam.
 - O histórico pessoal (`/statistics/me/matches`) aceita no máximo 3660 dias, por isso «Todas as datas» cobre 10 anos (H-LIST01).
 
+**Expansões (EXP01):** cada partida guarda as expansões usadas (`ExpansionIds` ao criar; `MatchDto.Expansions` ao ler, por nome). Só expansões do jogo da partida (ligadas pelo ID ou pelo ID BGG do jogo base), cada uma uma vez, até 30. Corrigem-se depois só pelo criador: `PATCH /matches/{id}/expansions` (lista vazia remove todas) ou `PUT /matches/{id}` com `expansionIds` (sem o campo ficam como estão; mudar de jogo com expansões do anterior é recusado). Partidas antigas não têm expansões: nada é presumido. A ligação desaparece com a partida; um jogo usado não pode ser apagado.
+
+**Gravação atómica:** a partida, os jogadores, a entrada do diário de quem regista e as expansões gravam-se num só `SaveChanges`; um pedido recusado não deixa nada.
+
 **Cartão de partilha** (só DeviceTests): `GET /matches/{id}/share-card` exige participação e devolve apenas nome do jogo, data, modo, resultado próprio, pontuação própria, duração com método e, opcionalmente, o número cronológico da partida para essa pessoa (ordem por data UTC, criação UTC e ID).
 
 ## 7. Diário, avaliações e experiências
 
 - **Uma avaliação por participante e partida,** de 0 a 10 em meios pontos; zero é avaliação. Depois de guardada fica fechada: outro valor é recusado (409). Notas e etiquetas continuam editáveis. As avaliações antigas ficaram fechadas com o valor que tinham.
+- **«Avaliar depois» (C5):** ao registar, `RatingDeferred: true` sem avaliação cria a entrada do diário à espera («por avaliar»); a partida fica nas avaliações pendentes de quem adiou, mesmo depois de o diário fechar, até avaliar (uma vez, como qualquer avaliação). Avaliar e adiar ao mesmo tempo é recusado; sem `RatingDeferred` a avaliação continua obrigatória (clientes atuais).
 - **Fecho do diário:** o criador pode fechar à mão; o `MatchCleanupJob` fecha os diários expirados (`AutoCloseAt`) de hora a hora. Quem não avaliou fica com a entrada pendente e pode avaliar depois.
 - **Fotografias:** novas fotografias vão para o Cloudinary como recurso `authenticated`; resultados públicos são recusados. A API serve-as em `GET /campaigns/matches/{m}/journal/photos/{entry}/{key}`, com participação verificada e `Cache-Control: no-store`; o cliente nunca recebe o URL assinado. Antes de guardar, o servidor retira os metadados identificativos (EXIF, GPS, XMP, IPTC, comentários, blocos de texto PNG), mantendo os píxeis, a orientação e os dados de cor. Formatos aceites: JPEG, PNG e WebP. Fotografias antigas do tipo `upload` podem continuar públicas no Cloudinary (PR02); a app mostra-as como indisponíveis e continuam a contar para o limite.
 - **Média pessoal:** todas as avaliações próprias do jogo, incluindo partidas não oficiais.
