@@ -145,9 +145,11 @@ namespace MeepleBoard.Services.Implementations
             var own = match.MatchPlayers.Single(p => p.UserId == viewerId);
             var outcome = match.Result != null && match.GameMode is "SOLO" or "COOPERATIVE" or "COMPETITIVE"
                 ? own.Outcome : null;
+            var expansions = (await _matchRepository.GetExpansionsAsync(new[] { match.Id }, cancellationToken))
+                .Select(r => r.Expansion!.Name).OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList();
             return new(match.Game!.Name, match.MatchDate, match.GameMode,
                 outcome is "Win" or "Loss" or "Draw" ? outcome : "Undefined", own.Score,
-                match.DurationInMinutes, match.DurationMethod?.ToString(), ordinal);
+                match.DurationInMinutes, match.DurationMethod?.ToString(), ordinal, expansions);
         }
 
         public async Task<IEnumerable<MatchDto>> GetByUserIdAsync(

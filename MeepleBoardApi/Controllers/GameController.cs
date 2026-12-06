@@ -367,6 +367,16 @@ namespace MeepleBoardApi.Controllers
             }
         }
 
+        /// <summary>The expansions that can be indicated in a match of this game (only compatible ones, in MeepleBoard).</summary>
+        [HttpGet("{baseGameId:guid}/expansions")]
+        [ProducesResponseType(typeof(List<GameSuggestionDto>), 200)]
+        [ProducesResponseType(404)]
+        public async Task<IActionResult> GetMatchExpansions(Guid baseGameId, CancellationToken cancellationToken)
+        {
+            try { return Ok(await _gameService.GetMatchExpansionsAsync(baseGameId, cancellationToken)); }
+            catch (KeyNotFoundException ex) { return NotFound(this.Of(ex)); }
+        }
+
         /// <summary>
         /// Obtém um jogo pelo ID local.
         /// </summary>

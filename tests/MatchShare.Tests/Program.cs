@@ -30,8 +30,15 @@ T Unused<T>() where T : class => Stub.Create<T>((m, _) => throw new Exception("U
 var repository = Stub.Create<IMatchRepository>((m, args) => m.Name switch {
     "GetByIdAsync" => new ValueTask<Match?>((Guid)args![0]! == target.Id ? target : null),
     "GetMatchHistoryByGameForUserAsync" => ReadHistory(args!),
+    // Expansions used: names only reach the card, in name order.
+    "GetExpansionsAsync" => Task.FromResult<IReadOnlyList<MatchExpansion>>(((IReadOnlyCollection<Guid>)args![0]!).Contains(target.Id)
+        ? new[] { ExpansionRow(target.Id, "Zeta: Mares"), ExpansionRow(target.Id, "Alfa: Ilhas") } : Array.Empty<MatchExpansion>()),
     _ => throw new Exception("Unexpected mutation or dependency: " + m.Name)
 });
+MatchExpansion ExpansionRow(Guid matchId, string name) {
+    var expansion = new Game(name, "", null); var row = new MatchExpansion(matchId, expansion.Id);
+    typeof(MatchExpansion).GetProperty("Expansion")!.SetValue(row, expansion); return row;
+}
 Task<IReadOnlyList<Match>> ReadHistory(object?[] args) { Assert((Guid)args[0]! == game.Id && (Guid)args[1]! == user); historyReads++; return Task.FromResult<IReadOnlyList<Match>>(history.ToList()); }
 var service = new MatchService(repository, Unused<IMatchPlayerRepository>(), Unused<IGameSessionRepository>(),
     Unused<IGameSessionPlayerRepository>(), Unused<IUserRepository>(), Unused<IGameRepository>(), Unused<ICampaignRepository>(),
@@ -49,9 +56,10 @@ await Check("legacy winners and scores never imply a result; zero is kept", asyn
     target.MatchPlayers.Single(p => p.UserId == other).UpdateScore(10000);
     var card = (await service.GetShareCardAsync(target.Id, user, false))!;
     Assert(card.Outcome == "Undefined" && card.OwnScore == 0 && card.Ordinal == null && historyReads == 0);
+    Assert(card.Expansions.SequenceEqual(new[] { "Alfa: Ilhas", "Zeta: Mares" }), "expansion names, in name order");
     var json = JsonSerializer.Serialize(card);
     Assert(!json.Contains("PRIVATE") && !json.Contains("10000") && !json.Contains(user.ToString()) && !json.Contains(other.ToString()));
-    Assert(card.GetType().GetProperties().Select(p => p.Name).Order().SequenceEqual(new[] { "GameName", "MatchDate", "GameMode", "Outcome", "OwnScore", "DurationInMinutes", "DurationMethod", "Ordinal" }.Order()));
+    Assert(card.GetType().GetProperties().Select(p => p.Name).Order().SequenceEqual(new[] { "GameName", "MatchDate", "GameMode", "Outcome", "OwnScore", "DurationInMinutes", "DurationMethod", "Ordinal", "Expansions" }.Order()));
 });
 await Check("explicit competitive, cooperative, solo, draw and unknown outcomes are preserved", async () => {
     foreach (var mode in new[] { "COMPETITIVE", "COOPERATIVE", "SOLO" }) foreach (var outcome in new[] { "Win", "Loss", "Draw", "Undefined" }) {

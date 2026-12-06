@@ -104,6 +104,12 @@ public interface IGameService
         Guid baseGameId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The expansions that can be indicated in a match of this game (EXP01): games in MeepleBoard that are expansions of
+    /// it, by id or by its BGG id — the same rule the match validates. No BGG search by name. In name order.
+    /// </summary>
+    Task<List<GameSuggestionDto>> GetMatchExpansionsAsync(Guid baseGameId, CancellationToken cancellationToken = default);
+
     // Garante que o jogo existe na BD com dados mínimos (sem Description).
     // Usado por MatchService e UserGameLibraryService em interações reais.
     // Pesquisas NUNCA chamam este método.

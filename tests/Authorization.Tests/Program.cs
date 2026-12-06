@@ -77,7 +77,7 @@ await Check("share card is DeviceTests-only, authenticated, participant-only and
         await Expect(HttpMethod.Get, route, Guid.NewGuid(), HttpStatusCode.Forbidden);
         using var card = JsonDocument.Parse(await Expect(HttpMethod.Get, route, f.Author, HttpStatusCode.OK));
         var fields = card.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray();
-        Assert(fields.SequenceEqual(new[] { "gameName", "matchDate", "gameMode", "outcome", "ownScore", "durationInMinutes", "durationMethod", "ordinal" }.Order()));
+        Assert(fields.SequenceEqual(new[] { "gameName", "matchDate", "gameMode", "outcome", "ownScore", "durationInMinutes", "durationMethod", "ordinal", "expansions" }.Order()));
         Assert(card.RootElement.GetProperty("ordinal").ValueKind == JsonValueKind.Null);
     } finally { environment.EnvironmentName = previous; }
 });

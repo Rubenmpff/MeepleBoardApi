@@ -627,6 +627,18 @@ namespace MeepleBoard.Services.Implementations
         }
 
 
+        public async Task<List<GameSuggestionDto>> GetMatchExpansionsAsync(Guid baseGameId, CancellationToken cancellationToken = default)
+        {
+            var baseGame = await _gameRepository.GetByIdAsync(baseGameId, cancellationToken)
+                ?? throw new KeyNotFoundException("Jogo base não encontrado.");
+            var linked = await _gameRepository.GetExpansionsForBaseGameAsync(baseGameId, cancellationToken);
+            if (baseGame.BGGId is int bggId)
+                linked.AddRange(await _gameRepository.GetExpansionsWithBaseGameBggIdAsync(bggId, cancellationToken));
+            return linked.Where(g => g.IsExpansionOf(baseGame)).DistinctBy(g => g.Id)
+                .OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase)
+                .Select(MapLocalGameToSuggestion).ToList();
+        }
+
         public async Task<List<GameSuggestionDto>> SearchBaseGameSuggestionsAsync(
             string query,
             int offset = 0,
