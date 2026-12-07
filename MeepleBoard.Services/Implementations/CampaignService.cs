@@ -308,6 +308,7 @@ namespace MeepleBoard.Services.Implementations
                 throw new InvalidOperationException("Esta partida já está associada a esta campanha.");
 
             MatchService.RequireParticipant(match, userId);
+            if (match.GameId != campaign.GameId) throw new ArgumentException("A partida tem de ser do jogo da campanha.");
             ContentFilter.Require(dto.SessionTitle);
             var campaignMatch = new CampaignMatch(campaignId, dto.MatchId, dto.SessionNumber, dto.SessionTitle);
             await _campaignRepository.AddCampaignMatchAsync(campaignMatch, ct);

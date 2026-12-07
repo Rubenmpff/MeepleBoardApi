@@ -25,15 +25,16 @@ namespace MeepleBoard.Services.Implementations
             IFriendshipRepository friendships, ICampaignRepository campaigns, CancellationToken ct)
         {
             var others = players.Where(p => p != actorId).Distinct().ToList();
-            if (others.Count == 0) return;
             if (campaignId is { } id)
             {
+                // Whoever registers for a campaign must be one of its members, also when playing alone.
                 var campaign = await campaigns.GetByIdForUpdateAsync(id, ct) ?? throw new KeyNotFoundException("Campanha não encontrada.");
                 var members = campaign.Members.Where(m => m.Status == CampaignMemberStatus.Accepted).Select(m => m.UserId).Append(campaign.CreatorId).ToHashSet();
                 if (!members.Contains(actorId)) throw new UnauthorizedAccessException("Não és membro desta campanha.");
                 if (others.Any(p => !members.Contains(p))) throw new InvalidOperationException(NotCampaignMembers);
                 return;
             }
+            if (others.Count == 0) return;
             foreach (var other in others)
                 if (!await friendships.ExistsAcceptedAsync(actorId, other, ct)) throw new InvalidOperationException(NotFriends);
         }
