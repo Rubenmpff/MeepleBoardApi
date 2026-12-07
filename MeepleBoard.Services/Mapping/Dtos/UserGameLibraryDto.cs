@@ -15,6 +15,9 @@ namespace MeepleBoard.Services.DTOs
         public double? AverageRating { get; set; }
         public int? MinPlayers { get; set; }
         public int? MaxPlayers { get; set; }
+        /// <summary>Catalogue playing time in minutes (BGG); null when unknown (never estimated).</summary>
+        public int? MinPlayTime { get; set; }
+        public int? MaxPlayTime { get; set; }
         public bool IsExpansion { get; set; }
         public bool IsCooperative { get; set; }
         public bool SupportsSoloMode { get; set; }
@@ -76,6 +79,9 @@ namespace MeepleBoard.Services.DTOs
         public double? AverageRating { get; set; }
         public int? MinPlayers { get; set; }
         public int? MaxPlayers { get; set; }
+        /// <summary>Catalogue playing time in minutes (BGG); null when unknown (never estimated).</summary>
+        public int? MinPlayTime { get; set; }
+        public int? MaxPlayTime { get; set; }
         public bool IsExpansion { get; set; }
         public bool IsCooperative { get; set; }
         public bool SupportsSoloMode { get; set; }

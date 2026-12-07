@@ -52,6 +52,8 @@ namespace MeepleBoard.Services.Mapping.AutoMapper
                 .ForMember(dest => dest.AverageRating, opt => opt.MapFrom(src => src.Game != null ? src.Game.AverageRating : null))
                 .ForMember(dest => dest.MinPlayers, opt => opt.MapFrom(src => src.Game != null ? src.Game.MinPlayers : null))
                 .ForMember(dest => dest.MaxPlayers, opt => opt.MapFrom(src => src.Game != null ? src.Game.MaxPlayers : null))
+                .ForMember(dest => dest.MinPlayTime, opt => opt.MapFrom(src => src.Game != null ? src.Game.MinPlayTime : null))
+                .ForMember(dest => dest.MaxPlayTime, opt => opt.MapFrom(src => src.Game != null ? src.Game.MaxPlayTime : null))
                 .ForMember(dest => dest.IsExpansion, opt => opt.MapFrom(src => src.Game != null && src.Game.IsExpansion))
                 .ForMember(dest => dest.IsCooperative, opt => opt.MapFrom(src => src.Game != null && src.Game.IsCooperative))
                 .ForMember(dest => dest.SupportsSoloMode, opt => opt.MapFrom(src => src.Game != null && src.Game.SupportsSoloMode));

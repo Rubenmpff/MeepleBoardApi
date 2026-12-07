@@ -118,6 +118,8 @@ namespace MeepleBoard.Services.Implementations
                     AverageRating = game.AverageRating,
                     MinPlayers = game.MinPlayers,
                     MaxPlayers = game.MaxPlayers,
+                    MinPlayTime = game.MinPlayTime,
+                    MaxPlayTime = game.MaxPlayTime,
                     IsExpansion = game.IsExpansion,
                     IsCooperative = game.IsCooperative,
                     SupportsSoloMode = game.SupportsSoloMode,

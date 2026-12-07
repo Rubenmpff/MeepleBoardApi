@@ -234,9 +234,13 @@ public static class DisposableFixture {
             var second = new Game("Mesa das Expansões: Segunda " + stamp, marker, null); second.SetBaseGame(game);
             var other = new Game("Outra Mesa " + stamp, marker, null, true);
             var foreign = new Game("Outra Mesa: Expansão " + stamp, marker, null); foreign.SetBaseGame(other);
-            db.Games.AddRange(game, first, second, other, foreign);
+            // Stage 6.1: two games with a catalogue playing time (30–45 and 90–150 min) for the collection's duration filter.
+            var shortGame = new Game("Mesa Rápida " + stamp, marker, null, true); shortGame.SetBggSheet(30, 45, null, null, null);
+            var longGame = new Game("Mesa Longa " + stamp, marker, null, true); longGame.SetBggSheet(90, 150, null, null, null);
+            db.Games.AddRange(game, first, second, other, foreign, shortGame, longGame);
             await db.SaveChangesAsync();
-            return Results.Ok(new { game = new { id = game.Id, name = game.Name }, first = first.Id, second = second.Id, other = new { id = other.Id, name = other.Name }, foreign = foreign.Id });
+            return Results.Ok(new { game = new { id = game.Id, name = game.Name }, first = first.Id, second = second.Id, other = new { id = other.Id, name = other.Name }, foreign = foreign.Id,
+                timed = new[] { new { id = shortGame.Id, name = shortGame.Name, minPlayTime = shortGame.MinPlayTime, maxPlayTime = shortGame.MaxPlayTime }, new { id = longGame.Id, name = longGame.Name, minPlayTime = longGame.MinPlayTime, maxPlayTime = longGame.MaxPlayTime } } });
         });
 
         // A match as older versions stored it: rating and tags on the match itself, no diary entries. With or without a
