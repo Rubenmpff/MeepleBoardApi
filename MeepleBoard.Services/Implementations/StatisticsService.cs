@@ -39,7 +39,7 @@ public sealed class StatisticsService(IStatisticsRepository statistics) : IStati
             .OrderByDescending(r => r.MatchDate).ThenBy(r => r.MatchId).ToList();
         return new(result.Count, query.Offset, query.Limit, result.Skip(query.Offset).Take(query.Limit).Select(r => new StatisticsMatch(r.MatchId, r.GameId, r.GameName,
             r.GameImageUrl, DateTime.SpecifyKind(r.MatchDate, DateTimeKind.Utc), StatisticsCalculator.Mode(r), StatisticsCalculator.Outcome(r),
-            r.Result == null ? "Legacy" : "Explicit", r.DurationInMinutes, r.Score, r.PersonalRating)).ToList());
+            r.Result == null ? "Legacy" : "Explicit", r.DurationInMinutes, r.Score, r.PersonalRating, null, null, r.SharedWin, r.RatingPending, r.DurationPending)).ToList());
     }
 
  private static StatisticsMatchFilter Filter(Guid userId, StatisticsQuery query) {
@@ -98,7 +98,8 @@ public sealed class StatisticsService(IStatisticsRepository statistics) : IStati
    var r = p.Own;
    return new StatisticsMatch(r.MatchId, r.GameId, r.GameName, r.GameImageUrl, DateTime.SpecifyKind(r.MatchDate, DateTimeKind.Utc), StatisticsCalculator.Mode(r),
     StatisticsCalculator.Outcome(r), r.Result == null ? "Legacy" : "Explicit", r.DurationInMinutes, r.Score, r.PersonalRating, p.FriendScore,
-    r.Result == "Undefined" ? "Undefined" : r.Result is "Win" or "Loss" or "Draw" && p.FriendOutcome is "Win" or "Loss" or "Draw" ? p.FriendOutcome : null);
+    r.Result == "Undefined" ? "Undefined" : r.Result is "Win" or "Loss" or "Draw" && p.FriendOutcome is "Win" or "Loss" or "Draw" ? p.FriendOutcome : null,
+    r.SharedWin, r.RatingPending, r.DurationPending);
   }).ToList());
  }
  public async Task<ExploreReport> Explore(Guid userId, StatisticsQuery query, CancellationToken ct) {

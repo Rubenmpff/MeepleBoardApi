@@ -27,7 +27,9 @@ namespace MeepleBoard.Domain.Interfaces
 
     public sealed record StatisticsRow(Guid MatchId, Guid GameId, string GameName, string? GameImageUrl,
         DateTime MatchDate, string? GameMode, string? Result, string? Outcome, int? DurationInMinutes,
-        int? Score, double? PersonalRating);
+        int? Score, double? PersonalRating,
+        /// <summary>More than one winner (shared victory); their rating still waits (diary open or «Avaliar depois»); duration «por indicar».</summary>
+        bool SharedWin = false, bool RatingPending = false, bool DurationPending = false);
 
     /// <summary>This person's matches in a period (UTC bounds), optionally one game and one mode («UNKNOWN»: outside KnownModes).</summary>
     public sealed record StatisticsMatchFilter(Guid UserId, DateTime StartUtc, DateTime EndUtc, Guid? GameId, string? Mode, IReadOnlyList<string> KnownModes);

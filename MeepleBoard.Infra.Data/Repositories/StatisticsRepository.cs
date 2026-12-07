@@ -21,7 +21,11 @@ namespace MeepleBoard.Infra.Data.Repositories
             => await db.MatchPlayers.AsNoTracking().Where(p => p.UserId == userId && p.Match!.MatchDate >= startUtc && p.Match.MatchDate < endUtc)
                 .Select(p => new StatisticsRow(p.MatchId, p.Match!.GameId, p.Match.Game!.Name, p.Match.Game.ImageUrl, p.Match.MatchDate,
                     p.Match.GameMode, p.Match.Result, p.Outcome, p.Match.DurationInMinutes, p.Score,
-                    p.Match.JournalEntries.Where(e => e.UserId == userId).Select(e => e.PersonalRating).FirstOrDefault()))
+                    p.Match.JournalEntries.Where(e => e.UserId == userId).Select(e => e.PersonalRating).FirstOrDefault(),
+                    p.Match.Result == "Win" && p.Match.MatchPlayers.Count(x => x.Outcome == "Win") > 1,
+                    !p.Match.JournalEntries.Any(e => e.UserId == userId && e.PersonalRating != null)
+                        && (p.Match.JournalStatus == MeepleBoard.Domain.Entities.MatchJournalStatus.Open || p.Match.JournalEntries.Any(e => e.UserId == userId && e.RatingDeferred)),
+                    p.Match.DurationMethod == DurationMethod.Pending))
                 .ToListAsync(ct);
 
         public async Task<IReadOnlyList<Guid>> GetAcceptedFriendIdsAsync(Guid userId, CancellationToken ct = default)

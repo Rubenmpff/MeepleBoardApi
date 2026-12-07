@@ -38,5 +38,6 @@ public sealed record StatisticsSummary(DateOnly Start, DateOnly EndExclusive, st
     string BucketUnit, IReadOnlyList<StatisticsBucket> Evolution, IReadOnlyList<StatisticsGame> Games,
     IReadOnlyList<StatisticsGame> GameOptions);
 public sealed record StatisticsMatch(Guid Id, Guid GameId, string GameName, string? GameImageUrl, DateTime MatchDate,
-    string GameMode, string? Outcome, string ResultSource, int? DurationInMinutes, int? Score, double? PersonalRating, int? FriendScore = null, string? FriendOutcome = null);
+    string GameMode, string? Outcome, string ResultSource, int? DurationInMinutes, int? Score, double? PersonalRating, int? FriendScore = null, string? FriendOutcome = null,
+    bool SharedWin = false, bool RatingPending = false, bool DurationPending = false);
 public sealed record StatisticsMatchPage(int Total, int Offset, int Limit, IReadOnlyList<StatisticsMatch> Items);
