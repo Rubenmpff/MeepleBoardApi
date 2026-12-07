@@ -116,6 +116,28 @@ await Check("last match without a cover: one GameImageRefreshJob per game, a ful
     now += MeepleBoard.Services.Job.GameImageRefreshRequests.Cooldown; queueDown = true;
     Assert((await last.GetLastMatchForUserAsync(user))!.Name == "Sem capa", "the answer arrives even with the queue down");
 });
+await Check("«Quem ganha»: explicit results only; shared victory counts for each winner; ties, undefined and older records never become wins", async () => {
+    var third = Guid.NewGuid(); var n = 10;
+    Match Played(string mode, string result, params (Guid Id, string Outcome)[] players) {
+        var m = Make(date, created, $"00000000-0000-0000-0000-0000000001{n++:00}"); if (players.Any(p => p.Id == third)) m.MatchPlayers.Add(new MatchPlayer(m.Id, third));
+        m.SetExplicitResult(mode, result, players.Count(p => p.Outcome == "Win") > 1, players.ToDictionary(p => p.Id, p => p.Outcome));
+        foreach (var (id, outcome) in players) m.MatchPlayers.Single(p => p.UserId == id).SetOutcome(outcome);
+        return m;
+    }
+    history.Clear();
+    history.Add(Played("COMPETITIVE", "Win", (user, "Win"), (other, "Loss")));
+    history.Add(Played("COMPETITIVE", "Win", (user, "Win"), (other, "Win"), (third, "Loss")));   // shared victory
+    history.Add(Played("COMPETITIVE", "Draw", (user, "Draw"), (other, "Draw")));                 // tie for first: no win
+    history.Add(Played("COMPETITIVE", "Undefined", (user, "Undefined"), (other, "Undefined")));
+    history.Add(Played("COOPERATIVE", "Win", (user, "Win"), (other, "Win")));
+    var legacy = Make(date, created, "00000000-0000-0000-0000-000000000199"); legacy.MatchPlayers.First(p => p.UserId == other).SetWinner(true); history.Add(legacy);
+    var w = await service.GetWhoWinsAsync(game.Id, user);
+    Assert(w.Matches == 6 && w.Competitive == 3 && w.Decided == 2 && w.Draws == 1 && w.Shared == 1, "competitive counts " + JsonSerializer.Serialize(w));
+    Assert(w.Undefined == 1 && w.Legacy == 1 && w.Cooperative == 1 && w.CooperativeWins == 1 && w.Solo == 0, "apart, never wins");
+    Assert(w.Players[0].UserId == user && w.Players[0].Wins == 2 && w.Players[0].Matches == 3, "you: two wins in three competitive matches with a result");
+    var o = w.Players.Single(p => p.UserId == other); Assert(o.Wins == 1 && o.Matches == 3, "the older record's winner is not counted");
+    Assert(w.Players.Single(p => p.UserId == third).Wins == 0, "a loser of a shared victory");
+});
 Console.WriteLine($"{passed} match share checks passed.");
 public class Stub : DispatchProxy {
     public Func<MethodInfo, object?[]?, object?> Handler = null!;

@@ -152,6 +152,45 @@ namespace MeepleBoard.Services.Implementations
                 match.DurationInMinutes, match.DurationMethod?.ToString(), ordinal, expansions);
         }
 
+        /// <summary>«Quem ganha» (C8) over the viewer's matches of this game; see WhoWinsDto for the rules.</summary>
+        public async Task<WhoWinsDto> GetWhoWinsAsync(Guid gameId, Guid viewerId, CancellationToken cancellationToken = default)
+        {
+            var history = await _matchRepository.GetMatchHistoryByGameForUserAsync(gameId, viewerId, cancellationToken);
+            int competitive = 0, decided = 0, draws = 0, shared = 0, cooperative = 0, coopWins = 0, solo = 0, soloWins = 0, undefinedCount = 0, legacy = 0;
+            var people = new Dictionary<Guid, (string Name, int Wins, int Matches)>();
+            foreach (var m in history)
+            {
+                if (m.Result == null) { legacy++; continue; }
+                if (m.Result == "Undefined") { undefinedCount++; continue; }
+                switch (m.GameMode)
+                {
+                    case "COMPETITIVE":
+                        competitive++;
+                        if (m.Result == "Draw") draws++; else if (m.Result == "Win") decided++;
+                        var winners = m.Result == "Win" ? m.MatchPlayers.Where(p => p.Outcome == "Win").Select(p => p.UserId).ToHashSet() : new HashSet<Guid>();
+                        if (winners.Count > 1) shared++;
+                        foreach (var p in m.MatchPlayers)
+                        {
+                            var current = people.TryGetValue(p.UserId, out var v) ? v : (p.User?.UserName ?? "Jogador Desconhecido", 0, 0);
+                            people[p.UserId] = (current.Item1, current.Item2 + (winners.Contains(p.UserId) ? 1 : 0), current.Item3 + 1);
+                        }
+                        break;
+                    case "COOPERATIVE":
+                        cooperative++; if (m.Result == "Win") coopWins++;
+                        break;
+                    case "SOLO":
+                        solo++; if (m.Result == "Win") soloWins++;
+                        break;
+                    default:
+                        legacy++;
+                        break;
+                }
+            }
+            var players = people.Select(kv => new WhoWinsPlayerDto(kv.Key, kv.Value.Name, kv.Value.Wins, kv.Value.Matches))
+                .OrderByDescending(p => p.Wins).ThenByDescending(p => p.Matches).ThenBy(p => p.UserName, StringComparer.CurrentCultureIgnoreCase).ToList();
+            return new WhoWinsDto(history.Count, competitive, decided, draws, shared, cooperative, coopWins, solo, soloWins, undefinedCount, legacy, players);
+        }
+
         public async Task<IEnumerable<MatchDto>> GetByUserIdAsync(
             Guid userId, CancellationToken cancellationToken = default)
         {

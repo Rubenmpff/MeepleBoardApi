@@ -59,6 +59,12 @@ namespace MeepleBoardApi.Controllers
             catch (KeyNotFoundException) { return NotFound(); }
         }
 
+        /// <summary>«Quem ganha» (C8): wins per person over your matches of this game (explicit results only).</summary>
+        [HttpGet("who-wins/game/{gameId:guid}")]
+        [Authorize]
+        public async Task<ActionResult<WhoWinsDto>> GetWhoWins(Guid gameId, CancellationToken cancellationToken)
+            => Ok(await _matchService.GetWhoWinsAsync(gameId, User.GetUserId(), cancellationToken));
+
         [HttpGet("last")]
         [Authorize]
         public async Task<IActionResult> GetLastMatchForUser()
