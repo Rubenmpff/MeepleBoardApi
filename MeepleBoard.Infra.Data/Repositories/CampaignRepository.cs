@@ -28,6 +28,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .Include(c => c.Game)
                 .Include(c => c.Creator)
                 .Include(c => c.Members)
+                .Include(c => c.CampaignMatches) // C-LIST01: the real number of encounters in the list
                 .Where(c =>
                     c.CreatorId == userId ||
                     c.Members.Any(m =>
@@ -46,6 +47,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .Include(c => c.Game)
                 .Include(c => c.Creator)
                 .Include(c => c.Members)
+                .Include(c => c.CampaignMatches)
                 .Where(c =>
                     c.GameId == gameId &&
                     (c.CreatorId == userId ||
