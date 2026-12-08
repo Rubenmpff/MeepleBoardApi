@@ -190,11 +190,11 @@ namespace MeepleBoard.Services.Implementations
             await _campaignRepository.SaveChangesAsync(ct);
 
             // ── Notificação push ao utilizador convidado ───────────────────
-            if (!string.IsNullOrWhiteSpace(target.ExpoPushToken))
+            if (target.PushTokenFor(NotificationKind.Invitations) is string inviteToken)
             {
                 var requester = await _userRepository.GetByIdAsync(requesterId, ct);
                 await _notificationService.NotifyCampaignInviteAsync(
-                    target.ExpoPushToken,
+                    inviteToken,
                     campaign.Name,
                     requester?.UserName ?? "Alguém",
                     ct);
@@ -238,10 +238,10 @@ namespace MeepleBoard.Services.Implementations
                     var creator = await _userRepository.GetByIdAsync(campaign.CreatorId, ct);
                     var responder = await _userRepository.GetByIdAsync(userId, ct);
 
-                    if (creator != null && !string.IsNullOrWhiteSpace(creator.ExpoPushToken))
+                    if (creator?.PushTokenFor(NotificationKind.Invitations) is string creatorToken)
                     {
                         await _notificationService.SendAsync(
-                            creator.ExpoPushToken,
+                            creatorToken,
                             title: "🎉 Convite aceite!",
                             body: User.IsDeletedMarker(campaign.Name) ? $"{responder?.UserName ?? "Alguém"} aceitou o convite para uma campanha."
                                 : $"{responder?.UserName ?? "Alguém"} aceitou o convite para \"{campaign.Name}\".",
@@ -413,8 +413,8 @@ namespace MeepleBoard.Services.Implementations
                 foreach (var pid in otherPlayerIds)
                 {
                     var player = await _userRepository.GetByIdAsync(pid, ct);
-                    if (!string.IsNullOrWhiteSpace(player?.ExpoPushToken))
-                        otherTokens.Add(player.ExpoPushToken);
+                    if (player?.PushTokenFor(NotificationKind.MatchActivity) is string playerToken)
+                        otherTokens.Add(playerToken);
                 }
 
                 if (otherTokens.Count > 0)

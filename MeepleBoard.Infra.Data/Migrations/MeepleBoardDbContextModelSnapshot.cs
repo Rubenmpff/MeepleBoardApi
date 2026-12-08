@@ -1213,6 +1213,15 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<bool>("NotifyFriendRequests")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("NotifyInvitations")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("NotifyMatchActivity")
+                        .HasColumnType("bit");
+
                     b.Property<string>("PasswordHash")
                         .HasColumnType("nvarchar(max)");
 

@@ -16,6 +16,7 @@ namespace MeepleBoard.Services.Implementations
         private readonly IFriendshipRepository _friendships;
         private readonly IGameRepository _games;
         private readonly ICommunityRepository _community;
+        private readonly INotificationService? _notifications;
 
         // Neutral on purpose: never says who blocked whom (docs/proposta-bloqueio-comunidade.md).
         public const string CannotInvite = "Não é possível convidar esta pessoa.";
@@ -25,8 +26,10 @@ namespace MeepleBoard.Services.Implementations
             IGameSessionRepository sessionRepository,
             IGameSessionPlayerRepository sessionPlayerRepository,
             IUserRepository userRepository,
-            IMapper mapper, IFriendshipRepository friendships, IGameRepository games, ICommunityRepository community)
+            IMapper mapper, IFriendshipRepository friendships, IGameRepository games, ICommunityRepository community,
+            INotificationService? notifications = null)
         {
+            _notifications = notifications;
             _community = community;
             _games = games;
             _sessionRepository = sessionRepository;
@@ -124,6 +127,7 @@ namespace MeepleBoard.Services.Implementations
                 await _sessionPlayerRepository.AddAsync(new GameSessionPlayer(session.Id, playerId, isOrganizer: false));
 
             await _sessionRepository.SaveChangesAsync();
+            await NotifyInvitedAsync(session, organizer.UserName ?? "", invitees);
 
             var created = await _sessionRepository.GetByIdWithDetailsAsync(session.Id);
             return _mapper.Map<GameSessionDto>(created!);
@@ -165,6 +169,25 @@ namespace MeepleBoard.Services.Implementations
             await _sessionPlayerRepository.AddAsync(invite);
 
             await _sessionRepository.SaveChangesAsync();
+            var organizer = await _userRepository.GetByIdAsync(organizerId);
+            await NotifyInvitedAsync(session, organizer?.UserName ?? "", new[] { targetUserId });
+        }
+
+        /// <summary>NOT01: each person invited is told (if they want invitations); a failed push never undoes the invitation.</summary>
+        private async Task NotifyInvitedAsync(GameSession session, string organizerName, IEnumerable<Guid> invitees)
+        {
+            if (_notifications == null) return;
+            try
+            {
+                var tokens = new List<string>();
+                foreach (var id in invitees)
+                    if ((await _userRepository.GetByIdAsync(id))?.PushTokenFor(NotificationKind.Invitations) is string token) tokens.Add(token);
+                if (tokens.Count == 0) return;
+                var who = string.IsNullOrWhiteSpace(organizerName) || User.IsDeletedMarker(organizerName) ? "Alguém" : organizerName;
+                await _notifications.SendToManyAsync(tokens, "📅 Convite para uma sessão", $"{who} convidou-te para \"{session.Name}\".",
+                    new { type = "session_invite", sessionId = session.Id.ToString() });
+            }
+            catch { /* the invitation stands */ }
         }
 
         public async Task RespondInviteAsync(Guid sessionId, Guid userId, bool accept)

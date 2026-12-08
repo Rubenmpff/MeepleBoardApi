@@ -78,6 +78,17 @@ var campaign = new Campaign("Campanha de teste", Guid.NewGuid(), A);
 campaign.Members.Add(Member(campaign.Id, A, true)); campaign.Members.Add(Member(campaign.Id, D, true));
 var campaigns = Fake.Of<ICampaignRepository>((m, a) => m.Name == "GetByIdForUpdateAsync" ? Task.FromResult((Guid)a![0]! == campaign.Id ? campaign : null) : null);
 
+await Check("NOT01: each kind of notification can be turned off on its own; no token, no notification", async () => {
+    var u = new User("Notificada", "n@example.invalid", "Local");
+    Assert(u.PushTokenFor(NotificationKind.Invitations) == null, "no token yet");
+    u.SetExpoPushToken("ExponentPushToken[test]");
+    Assert(new[] { NotificationKind.Invitations, NotificationKind.FriendRequests, NotificationKind.MatchActivity }.All(k => u.PushTokenFor(k) != null), "all on by default");
+    u.SetNotificationPreferences(invitations: false, friendRequests: null, matchActivity: null);
+    Assert(u.PushTokenFor(NotificationKind.Invitations) == null && u.PushTokenFor(NotificationKind.FriendRequests) != null && u.PushTokenFor(NotificationKind.MatchActivity) != null, "only invitations off");
+    u.SetNotificationPreferences(null, false, false);
+    Assert(!u.NotifyInvitations && !u.NotifyFriendRequests && !u.NotifyMatchActivity, "the others turned off, invitations kept off");
+    await Task.CompletedTask;
+});
 await Check("registering outside sessions: only with accepted friends, even with IDs sent directly; the campaign encounter exception", async () => {
     await MatchCompany.RequireOutsideSessionAsync(A, [A, B, C], null, friends, campaigns, default);
     await Throws<InvalidOperationException>(() => MatchCompany.RequireOutsideSessionAsync(A, [A, D], null, friends, campaigns, default), "D is not a friend", MatchCompany.NotFriends);

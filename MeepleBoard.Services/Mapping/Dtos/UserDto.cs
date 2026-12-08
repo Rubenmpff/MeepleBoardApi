@@ -41,6 +41,19 @@ namespace MeepleBoard.Services.DTOs
 
         /// <summary>Whether the user's matches may count towards community duration statistics (off by default).</summary>
         public bool ContributesDurationStats { get; set; }
+
+        /// <summary>NOT01: the kinds of push notification this person receives.</summary>
+        public bool NotifyInvitations { get; set; } = true;
+        public bool NotifyFriendRequests { get; set; } = true;
+        public bool NotifyMatchActivity { get; set; } = true;
+    }
+
+    /// <summary>NOT01: the kinds to change (null keeps the current choice).</summary>
+    public class UpdateNotificationPreferencesDto
+    {
+        public bool? Invitations { get; set; }
+        public bool? FriendRequests { get; set; }
+        public bool? MatchActivity { get; set; }
     }
 
     /// <summary>Turns the authenticated user's contribution to community duration statistics on or off.</summary>

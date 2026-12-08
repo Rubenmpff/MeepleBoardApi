@@ -246,6 +246,16 @@ namespace MeepleBoard.Services.Implementations
             await _userRepository.CommitAsync(cancellationToken);
         }
 
+        /// <summary>NOT01: only the account itself chooses which kinds of notification it receives.</summary>
+        public async Task UpdateNotificationPreferencesAsync(Guid userId, UpdateNotificationPreferencesDto dto, CancellationToken cancellationToken = default)
+        {
+            if (userId == Guid.Empty) throw new ArgumentException("Invalid id.");
+            var user = await _userRepository.GetByIdAsync(userId, cancellationToken) ?? throw new KeyNotFoundException("User not found.");
+            user.SetNotificationPreferences(dto.Invitations, dto.FriendRequests, dto.MatchActivity);
+            await _userRepository.UpdateAsync(user, cancellationToken);
+            await _userRepository.CommitAsync(cancellationToken);
+        }
+
         /// <summary>Only the account itself turns its contribution to community duration statistics on or off.</summary>
         public async Task UpdateDurationSharingAsync(Guid userId, bool enabled, CancellationToken cancellationToken = default)
         {

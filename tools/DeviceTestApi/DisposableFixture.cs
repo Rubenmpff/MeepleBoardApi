@@ -96,6 +96,11 @@ public static class DisposableFixture {
             return Results.Ok(new { session.Status, session.AutoCloseAt });
         });
 
+        // NOT01: the notifications that would have reached these push tokens (kind only; never the text).
+        group.MapGet("/notifications", (string tokens) => {
+            var wanted = tokens.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+            return Results.Ok(OfflineNotifications.Sent.Where(x => wanted.Contains(x.Token)).Select(x => new { token = x.Token, type = x.Type }));
+        });
         // What SQL holds for these people: blocks, reports, suspension, sessions (refresh tokens counted, never shown).
         // The host has no LastActive middleware: a verifier marks disposable people as active now (online indicator).
         group.MapPost("/active", async (List<Guid> ids, MeepleBoardDbContext db) => {

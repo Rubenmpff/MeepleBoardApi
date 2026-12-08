@@ -1,3 +1,4 @@
+using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Interfaces;
 ﻿
 using MeepleBoard.Services.Interfaces;
@@ -7,11 +8,30 @@ public sealed class FriendshipService : IFriendshipService
 {
     private readonly IFriendshipRepository _repo;
     private readonly ICommunityRepository _community;
+    private readonly IUserRepository? _users;
+    private readonly INotificationService? _notifications;
 
-    public FriendshipService(IFriendshipRepository repo, ICommunityRepository community)
+    public FriendshipService(IFriendshipRepository repo, ICommunityRepository community, IUserRepository? users = null, INotificationService? notifications = null)
     {
         _repo = repo;
         _community = community;
+        _users = users;
+        _notifications = notifications;
+    }
+
+    /// <summary>NOT01: a friend request received or accepted, if the person wants these; a failed push changes nothing.</summary>
+    private async Task NotifyAsync(Guid toUserId, Guid fromUserId, string type, CancellationToken ct)
+    {
+        if (_users == null || _notifications == null) return;
+        try
+        {
+            if ((await _users.GetByIdAsync(toUserId, ct))?.PushTokenFor(NotificationKind.FriendRequests) is not string token) return;
+            var name = (await _users.GetByIdAsync(fromUserId, ct))?.UserName;
+            var who = string.IsNullOrWhiteSpace(name) || User.IsDeletedMarker(name) ? "Alguém" : name;
+            var (title, body) = type == "friend_request" ? ("👋 Pedido de amizade", $"{who} quer ser teu amigo no MeepleBoard.") : ("🤝 Pedido aceite", $"{who} aceitou o teu pedido de amizade.");
+            await _notifications.SendAsync(token, title, body, new { type, userId = fromUserId.ToString() }, ct);
+        }
+        catch { /* the request stands */ }
     }
 
     // Neutral on purpose: the same text whoever blocked whom (docs/proposta-bloqueio-comunidade.md).
@@ -139,6 +159,7 @@ public sealed class FriendshipService : IFriendshipService
             existing.UpdatedAt = DateTime.UtcNow;
             await _repo.UpdateAsync(existing, ct);
             await _repo.SaveChangesAsync(ct);
+            await NotifyAsync(toUserId, currentUserId, "friend_request", ct);
             return;
         }
 
@@ -156,6 +177,7 @@ public sealed class FriendshipService : IFriendshipService
 
         await _repo.AddAsync(friendship, ct);
         await _repo.SaveChangesAsync(ct);
+        await NotifyAsync(toUserId, currentUserId, "friend_request", ct);
     }
 
     public async Task AcceptAsync(Guid currentUserId, Guid requestId, CancellationToken ct = default)
@@ -176,6 +198,7 @@ public sealed class FriendshipService : IFriendshipService
 
         await _repo.UpdateAsync(f, ct);
         await _repo.SaveChangesAsync(ct);
+        await NotifyAsync(f.InitiatorId, currentUserId, "friend_accepted", ct);
     }
 
     public async Task RejectAsync(Guid currentUserId, Guid requestId, CancellationToken ct = default)

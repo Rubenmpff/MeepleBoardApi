@@ -58,6 +58,12 @@ namespace MeepleBoard.Domain.Entities
         /// </summary>
         public bool ContributesDurationStats { get; private set; }
 
+        /// <summary>NOT01: which kinds of push notification this person receives (all on by default; notices about
+        /// changes to their own participation — removed from a campaign, a session cancelled — are always sent).</summary>
+        public bool NotifyInvitations { get; private set; } = true;
+        public bool NotifyFriendRequests { get; private set; } = true;
+        public bool NotifyMatchActivity { get; private set; } = true;
+
         /// <summary>
         /// Última vez que este utilizador fez um pedido autenticado à API.
         /// Usado só para o indicador "online" nos ecrãs de Amigos — não é uma
@@ -162,6 +168,28 @@ namespace MeepleBoard.Domain.Entities
                 ExpoPushToken = token?.Trim();
                 SetUpdatedAt();
             }
+        }
+
+        /// <summary>The push token for a notification of this kind, or null when the person turned that kind off.</summary>
+        public string? PushTokenFor(NotificationKind kind)
+        {
+            var wanted = kind switch
+            {
+                NotificationKind.Invitations => NotifyInvitations,
+                NotificationKind.FriendRequests => NotifyFriendRequests,
+                NotificationKind.MatchActivity => NotifyMatchActivity,
+                _ => true,
+            };
+            return wanted && !string.IsNullOrWhiteSpace(ExpoPushToken) ? ExpoPushToken : null;
+        }
+
+        /// <summary>Changes only the kinds given; the others stay.</summary>
+        public void SetNotificationPreferences(bool? invitations, bool? friendRequests, bool? matchActivity)
+        {
+            NotifyInvitations = invitations ?? NotifyInvitations;
+            NotifyFriendRequests = friendRequests ?? NotifyFriendRequests;
+            NotifyMatchActivity = matchActivity ?? NotifyMatchActivity;
+            SetUpdatedAt();
         }
 
         /// <summary>

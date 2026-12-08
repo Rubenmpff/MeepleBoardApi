@@ -394,20 +394,26 @@ public class DisabledBackgroundJobs : Hangfire.IBackgroundJobClient {
     public bool ChangeState(string jobId, Hangfire.States.IState state, string expectedState) => false;
 }
 public class OfflineNotifications : INotificationService {
-    public Task SendAsync(string token, string title, string body, object? data = null, CancellationToken ct = default) { Texts.Enqueue(title + " | " + body); return Task.CompletedTask; }
+    public Task SendAsync(string token, string title, string body, object? data = null, CancellationToken ct = default) { Texts.Enqueue(title + " | " + body); Record(new[] { token }, data); return Task.CompletedTask; }
+    // NOT01: who would have received which kind (token and data «type»), read by verifiers through the disposable fixture.
+    public static readonly System.Collections.Concurrent.ConcurrentQueue<(string Token, string? Type)> Sent = new();
+    static void Record(IEnumerable<string> tokens, object? data) {
+        var type = data?.GetType().GetProperty("type")?.GetValue(data) as string;
+        foreach (var token in tokens) Sent.Enqueue((token, type));
+    }
     // A verifier may make the next bulk send fail, to check that nothing depends on it.
     public static int FailNextBulk; public static int BulkSent;
     // What would have been sent (title and body only), so verifiers can check the wording.
     public static readonly System.Collections.Concurrent.ConcurrentQueue<string> Texts = new();
     public Task SendToManyAsync(IEnumerable<string> tokens, string title, string body, object? data = null, CancellationToken ct = default) {
         if (Interlocked.Exchange(ref FailNextBulk, 0) == 1) throw new HttpRequestException("Simulated push failure (DeviceTests).");
-        Texts.Enqueue(title + " | " + body);
+        Texts.Enqueue(title + " | " + body); Record(tokens, data);
         Interlocked.Increment(ref BulkSent); return Task.CompletedTask;
     }
-    public Task NotifyMatchCreatedAsync(Guid id, string name, IEnumerable<string> tokens, CancellationToken ct = default) => Task.CompletedTask;
+    public Task NotifyMatchCreatedAsync(Guid id, string name, IEnumerable<string> tokens, CancellationToken ct = default) { Record(tokens, new { type = "match_created" }); return Task.CompletedTask; }
     public Task NotifyJournalEntryAddedAsync(Guid id, string name, string evaluator, IEnumerable<string> tokens, CancellationToken ct = default) => Task.CompletedTask;
     public Task NotifyMatchJournalClosedAsync(Guid id, string name, IEnumerable<string> tokens, CancellationToken ct = default) => Task.CompletedTask;
-    public Task NotifyCampaignInviteAsync(string token, string name, string inviter, CancellationToken ct = default) => Task.CompletedTask;
+    public Task NotifyCampaignInviteAsync(string token, string name, string inviter, CancellationToken ct = default) { Record(new[] { token }, new { type = "campaign_invite" }); return Task.CompletedTask; }
 }
 public class LocalPhotos(string directory) : IPhotoStorageService {
     const string Prefix = "https://res.cloudinary.com/meepleboard-device-tests-local/image/authenticated/";

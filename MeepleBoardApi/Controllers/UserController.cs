@@ -180,6 +180,20 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
+
+        /// <summary>NOT01: which kinds of push notification the caller receives (invitations, friend requests, match activity).</summary>
+        [Authorize]
+        [HttpPatch("me/notifications")]
+        public async Task<ActionResult> UpdateNotificationPreferences([FromBody] UpdateNotificationPreferencesDto dto, CancellationToken cancellationToken)
+        {
+            if (dto == null) return BadRequest(new { message = "Os dados são obrigatórios." });
+            try
+            {
+                await _userService.UpdateNotificationPreferencesAsync(User.GetUserId(), dto, cancellationToken);
+                return NoContent();
+            }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+        }
     }
 
     public class UpdatePushTokenDto

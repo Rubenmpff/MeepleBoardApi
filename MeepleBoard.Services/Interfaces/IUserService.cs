@@ -24,5 +24,6 @@ namespace MeepleBoard.Services.Interfaces
 
         Task UpdateLibraryPrivacyAsync(Guid userId, LibraryPrivacy privacy, CancellationToken cancellationToken = default);
         Task UpdateDurationSharingAsync(Guid userId, bool enabled, CancellationToken cancellationToken = default);
+        Task UpdateNotificationPreferencesAsync(Guid userId, UpdateNotificationPreferencesDto dto, CancellationToken cancellationToken = default);
     }
 }

@@ -1,6 +1,47 @@
 ﻿BEGIN TRANSACTION;
 IF NOT EXISTS (
     SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261019181810_AddPublicRankingConsent'
+)
+BEGIN
+    ALTER TABLE [FriendRankingPreferences] ADD [PublicConsentAt] datetime2 NULL;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261019181810_AddPublicRankingConsent'
+)
+BEGIN
+    ALTER TABLE [FriendRankingPreferences] ADD [PublicConsentVersion] nvarchar(24) NULL;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261019181810_AddPublicRankingConsent'
+)
+BEGIN
+    CREATE INDEX [IX_Matches_GameId_MatchDate] ON [Matches] ([GameId], [MatchDate]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261019181810_AddPublicRankingConsent'
+)
+BEGIN
+    CREATE INDEX [IX_FriendRankingPreferences_Visibility_UserId] ON [FriendRankingPreferences] ([Visibility], [UserId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261019181810_AddPublicRankingConsent'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261019181810_AddPublicRankingConsent', N'9.0.2');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
     WHERE [MigrationId] = N'20261206091710_AddMatchExpansionsAndDeferredRating'
 )
 BEGIN
@@ -69,6 +110,39 @@ IF NOT EXISTS (
 BEGIN
     INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
     VALUES (N'20261206194708_AddMatchClientRequest', N'9.0.2');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261208104341_AddNotificationPreferences'
+)
+BEGIN
+    ALTER TABLE [AspNetUsers] ADD [NotifyFriendRequests] bit NOT NULL DEFAULT CAST(1 AS bit);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261208104341_AddNotificationPreferences'
+)
+BEGIN
+    ALTER TABLE [AspNetUsers] ADD [NotifyInvitations] bit NOT NULL DEFAULT CAST(1 AS bit);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261208104341_AddNotificationPreferences'
+)
+BEGIN
+    ALTER TABLE [AspNetUsers] ADD [NotifyMatchActivity] bit NOT NULL DEFAULT CAST(1 AS bit);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261208104341_AddNotificationPreferences'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261208104341_AddNotificationPreferences', N'9.0.2');
 END;
 
 COMMIT;

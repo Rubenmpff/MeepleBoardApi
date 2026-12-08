@@ -295,8 +295,8 @@ namespace MeepleBoard.Services.Implementations
                 foreach (var pid in pendingPlayerIds)
                 {
                     var player = await _userRepository.GetByIdAsync(pid, cancellationToken);
-                    if (player != null && !string.IsNullOrWhiteSpace(player.ExpoPushToken))
-                        tokens.Add(player.ExpoPushToken);
+                    if (player?.PushTokenFor(NotificationKind.MatchActivity) is string token)
+                        tokens.Add(token);
                 }
                 if (tokens.Count > 0)
                     await _notificationService.NotifyMatchJournalClosedAsync(
@@ -506,8 +506,8 @@ namespace MeepleBoard.Services.Implementations
                 foreach (var pid in otherPlayerIds)
                 {
                     var player = await _userRepository.GetByIdAsync(pid, cancellationToken);
-                    if (player != null && !string.IsNullOrWhiteSpace(player.ExpoPushToken))
-                        tokens.Add(player.ExpoPushToken);
+                    if (player?.PushTokenFor(NotificationKind.MatchActivity) is string token)
+                        tokens.Add(token);
                 }
                 if (tokens.Count > 0)
                     await _notificationService.NotifyMatchCreatedAsync(
