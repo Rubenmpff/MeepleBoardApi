@@ -164,6 +164,7 @@ namespace MeepleBoard.Services.Implementations
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
             await AssertIsMemberAsync(campaign, requesterId);
+            campaign.EnsureOpenForNewEntries();
 
             var target = await _userRepository.GetByIdAsync(targetUserId, ct);
             if (target == null) throw new KeyNotFoundException("Utilizador não encontrado.");
@@ -212,11 +213,12 @@ namespace MeepleBoard.Services.Implementations
             if (member.Status != CampaignMemberStatus.Pending)
                 throw new InvalidOperationException("Já respondeste a este convite.");
 
-            // Declining is always possible; accepting is refused while a block exists with any accepted member.
+            // Declining is always possible; accepting is refused while a block exists with any accepted member, or once the campaign is closed.
             if (accept)
             {
                 var members = await _campaignRepository.GetMembersAsync(campaignId, ct);
                 var campaignRow = await _campaignRepository.GetByIdForUpdateAsync(campaignId, ct) ?? throw new KeyNotFoundException("Campanha não encontrada.");
+                campaignRow.EnsureOpenForNewEntries();
                 var accepted = members.Where(m => m.Status == CampaignMemberStatus.Accepted && m.UserId != userId).Select(m => m.UserId).Append(campaignRow.CreatorId);
                 if (await _community.AnyBlockWithAsync(userId, accepted, ct))
                     throw new InvalidOperationException(CannotAccept);
@@ -299,6 +301,7 @@ namespace MeepleBoard.Services.Implementations
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
             await AssertIsMemberAsync(campaign, userId);
+            campaign.EnsureOpenForNewEntries();
 
             var match = await _matchRepository.GetByIdAsync(dto.MatchId, ct);
             if (match == null) throw new KeyNotFoundException("Partida não encontrada.");

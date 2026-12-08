@@ -94,6 +94,16 @@ namespace MeepleBoard.Domain.Entities
             Touch();
         }
 
+        /// <summary>
+        /// Uma campanha concluída ou abandonada guarda o histórico (consulta, diário, títulos, retirar encontros), mas não
+        /// recebe novos encontros nem novos membros.
+        /// </summary>
+        public void EnsureOpenForNewEntries()
+        {
+            if (Status == CampaignStatus.Completed) throw new InvalidOperationException("Esta campanha está concluída: já não recebe novos encontros nem membros.");
+            if (Status == CampaignStatus.Abandoned) throw new InvalidOperationException("Esta campanha foi abandonada: já não recebe novos encontros nem membros.");
+        }
+
         /// <summary>Só a partir de «Ativa».</summary>
         public void Complete()
         {

@@ -65,6 +65,16 @@ await Check("only the manager completes or abandons, and only from «Ativa»; th
     Assert(await Send(HttpMethod.Post, $"/{c.Id}/abandon", manager) == HttpStatusCode.NoContent && c.Status == CampaignStatus.Abandoned, "manager abandons");
     Assert(await Send(HttpMethod.Post, $"/{c.Id}/complete", manager) == HttpStatusCode.Conflict && c.Status == CampaignStatus.Abandoned, "complete an abandoned campaign");
 });
+await Check("a completed or abandoned campaign takes no new encounters or invitations; its history stays readable", async () => {
+    foreach (var close in new[] { "complete", "abandon" }) {
+        var c = Fresh();
+        Assert(await Send(HttpMethod.Post, $"/{c.Id}/{close}", manager) == HttpStatusCode.NoContent, close);
+        Assert(await Send(HttpMethod.Post, $"/{c.Id}/members/invite", member, new { userId = outsider }) == HttpStatusCode.Conflict, "invite after " + close);
+        Assert(await Send(HttpMethod.Post, $"/{c.Id}/matches", member, new { matchId = Guid.NewGuid(), sessionNumber = 1 }) == HttpStatusCode.Conflict, "encounter after " + close);
+        Assert(c.Members.All(m => m.UserId != outsider), "nobody was added");
+        Assert(await Send(HttpMethod.Get, $"/{c.Id}", member) == HttpStatusCode.OK, "still readable after " + close);
+    }
+});
 await Check("only the manager deletes the campaign", async () => {
     var c = Fresh();
     foreach (var u in new[] { member, author, outsider }) Assert(await Send(HttpMethod.Delete, $"/{c.Id}", u) == HttpStatusCode.Forbidden, "delete by " + u);

@@ -538,6 +538,7 @@ namespace MeepleBoard.Services.Implementations
             if (campaign.CreatorId != actorId && !campaign.Members.Any(m => m.UserId == actorId && m.Status == CampaignMemberStatus.Accepted))
                 throw new UnauthorizedAccessException("Não és membro desta campanha.");
             if (campaign.GameId != game.Id) throw new ArgumentException("O jogo do encontro tem de ser o da campanha.");
+            campaign.EnsureOpenForNewEntries();
             Calculators.ContentFilter.Require(dto.CampaignSessionTitle);
             return campaign;
         }
