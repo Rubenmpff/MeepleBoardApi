@@ -54,7 +54,9 @@ namespace MeepleBoard.Services.Job
                         "🗑 A apagar sessão expirada: {Name} (Id: {Id}) | Deadline: {Deadline}",
                         session.Name, session.Id, session.EffectiveDeadline);
 
-                    await _sessionRepository.DeleteAsync(session.Id, cancellationToken);
+                    // Kept as «Cancelada» in the history (SESS-CANCEL), no longer deleted.
+                    session.CancelSession();
+                    await _sessionRepository.UpdateAsync(session, cancellationToken);
                 }
                 catch (Exception ex)
                 {

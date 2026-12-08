@@ -84,12 +84,14 @@ public static class DisposableFixture {
         });
 
         // A session of these people moved in time (the API only schedules in the future): for the automatic end.
-        group.MapPost("/sessions/{id:guid}/schedule", async (Guid id, DateTime scheduledStartDate, DateTime? acceptedAt, MeepleBoardDbContext db) => {
+        group.MapPost("/sessions/{id:guid}/schedule", async (Guid id, DateTime scheduledStartDate, DateTime? acceptedAt, DateTime? endDate, MeepleBoardDbContext db) => {
             var recorded = (await Read()).Select(x => x.Id).ToHashSet();
             var session = await db.GameSessions.Include(s => s.Players).SingleOrDefaultAsync(s => s.Id == id);
             if (session == null || !recorded.Contains(session.OrganizerId)) return Results.NotFound();
             Set(session, "ScheduledStartDate", scheduledStartDate.ToUniversalTime());
             if (acceptedAt != null) foreach (var p in session.Players.Where(p => !p.IsOrganizer && p.Status == GameSessionInviteStatus.Accepted)) Set(p, "RespondedAt", acceptedAt.Value.ToUniversalTime());
+            // Stage 6.4: an ended session (closed at endDate), e.g. more than 48 h ago for the forgotten-match window.
+            if (endDate != null) Set(session, "EndDate", endDate.Value.ToUniversalTime());
             await db.SaveChangesAsync();
             return Results.Ok(new { session.Status, session.AutoCloseAt });
         });

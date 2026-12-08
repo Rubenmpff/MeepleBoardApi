@@ -50,11 +50,8 @@ namespace MeepleBoard.Services.Implementations
 
             var sessions = await _sessionRepository.GetListAsync();
 
-            // Exclui sessões canceladas da lista principal
-            var mine = sessions.Where(s =>
-                !s.IsCancelled &&
-                (s.OrganizerId == userId || s.Players.Any(p => p.UserId == userId))
-            );
+            // Cancelled sessions stay in the history (SESS-CANCEL); the app shows them under «Terminadas».
+            var mine = sessions.Where(s => s.OrganizerId == userId || s.Players.Any(p => p.UserId == userId));
 
             // A pending invitation that a block made impossible to accept leaves the list; the session is unchanged.
             var blocked = (await _community.BlockedEitherWayAsync(userId)).ToHashSet();
@@ -267,8 +264,7 @@ namespace MeepleBoard.Services.Implementations
 
         /// <summary>
         /// Cancelamento manual pelo organizer.
-        /// Só possível enquanto Upcoming.
-        /// A sessão é apagada da BD imediatamente.
+        /// Só possível enquanto Upcoming. Fica no histórico como «Cancelada» (SESS-CANCEL).
         /// </summary>
         public async Task CancelSessionAsync(Guid sessionId, Guid organizerId)
         {
@@ -288,8 +284,7 @@ namespace MeepleBoard.Services.Implementations
             if (session.Status == "Closed")
                 throw new InvalidOperationException("Sessão já foi encerrada.");
 
-            // Apaga diretamente — sem histórico
-            await _sessionRepository.DeleteAsync(sessionId);
+            session.CancelSession();
             await _sessionRepository.SaveChangesAsync();
         }
     }

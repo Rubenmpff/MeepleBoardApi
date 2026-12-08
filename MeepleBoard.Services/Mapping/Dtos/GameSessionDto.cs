@@ -23,6 +23,9 @@ public class GameSessionDto
 
     public DateTime? EndDate { get; set; }
 
+    /// <summary>SESS-ESQ01: until when a forgotten match can be registered in this ended session (null otherwise).</summary>
+    public DateTime? LateRegistrationUntil { get; set; }
+
     /// <summary>Hora a que a sessão termina sozinha (UTC): hora marcada + 24 h, ou a escolhida pelo organizador.</summary>
     public DateTime AutoCloseAt { get; set; }
 

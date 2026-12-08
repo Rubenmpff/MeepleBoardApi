@@ -267,7 +267,7 @@ await Check("cancel endpoint: guest 403, anonymous 401, unknown 404, running or 
     await Post(toEnd.Id, "cancel", organizer, HttpStatusCode.Conflict);
     Assert(repository.Deleted.Count == 0 && active.EndDate == null, "refused cancels changed state");
     await Post(toCancel.Id, "cancel", organizer, HttpStatusCode.NoContent);
-    Assert(repository.Deleted.SequenceEqual([toCancel.Id]), "the scheduled session was not cancelled");
+    Assert(repository.Deleted.Count == 0 && toCancel.Status == "Cancelled" && toCancel.EndDate != null, "the scheduled session is cancelled and kept in the history (SESS-CANCEL)");
 });
 Console.WriteLine($"{passed} isolated session start/end tests passed.");
 await app.StopAsync();

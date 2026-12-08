@@ -389,12 +389,16 @@ namespace MeepleBoard.Services.Implementations
                 var session = await _gameSessionRepository.GetByIdWithDetailsAsync(sessionId, cancellationToken);
                 if (session == null) throw new KeyNotFoundException("Sessão não encontrada.");
 
+                // A forgotten match in an ended session (SESS-ESQ01): dated within the session.
+                if (session.Status == "Closed" && session.CanRegisterMatches()
+                    && (dto.MatchDate.ToUniversalTime() < session.ScheduledStartDate.AddHours(-1) || dto.MatchDate.ToUniversalTime() > session.EndDate!.Value))
+                    throw new ArgumentException("A partida esquecida tem de ter a data e a hora da sessão.");
                 if (!session.CanRegisterMatches())
                 {
                     var reason = session.Status switch
                     {
                         "Upcoming" => "A sessão ainda não está ativa: precisa de pelo menos 1 convidado confirmado, além de ti.",
-                        "Closed" => "Esta sessão já foi encerrada e não aceita novas partidas.",
+                        "Closed" => "Esta sessão terminou há mais de 48 horas e já não aceita partidas.",
                         "Cancelled" => "Esta sessão foi cancelada.",
                         _ => "Esta sessão não aceita novas partidas neste momento.",
                     };

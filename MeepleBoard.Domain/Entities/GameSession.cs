@@ -6,7 +6,7 @@ namespace MeepleBoard.Domain.Entities
     /// Ciclo de vida de uma sessão:
     ///
     ///   Criada → Upcoming → Active → Closed
-    ///                  ↘ Cancelled (apagada pelo job de limpeza)
+    ///                  ↘ Cancelled (fica no histórico; SESS-CANCEL)
     ///
     ///   Encerramento automático (independente do prazo de resposta):
     ///   - Início: sempre a hora marcada (ScheduledStartDate). Aceitar um
@@ -23,7 +23,9 @@ namespace MeepleBoard.Domain.Entities
     ///   - Se chegar ao ResponseDeadline com menos de 1 aceitação (além do organizer),
     ///     o SessionCleanupJob cancela e apaga a sessão.
     ///   - Organizer pode cancelar manualmente enquanto Upcoming.
-    ///   - Sessões canceladas são apagadas da BD (sem histórico).
+    ///   - Sessões canceladas ficam no histórico como «Cancelada», com os convites, sem ações (SESS-CANCEL).
+    ///   - Partida esquecida (SESS-ESQ01): os jogadores aceites registam-na até 48 h depois do fim, com a data
+    ///     dentro do período da sessão.
     /// </summary>
     public class GameSession
     {
@@ -262,7 +264,7 @@ namespace MeepleBoard.Domain.Entities
 
         /// <summary>
         /// Cancela a sessão (manualmente pelo organizer ou automaticamente pelo job).
-        /// Sessões canceladas são apagadas pelo SessionCleanupJob.
+        /// Fica no histórico (SESS-CANCEL).
         /// </summary>
         public void CancelSession()
         {
@@ -331,7 +333,13 @@ namespace MeepleBoard.Domain.Entities
         /// <summary>
         /// Helper — só permite registar partidas quando Active.
         /// </summary>
-        public bool CanRegisterMatches() => IsActive;
+        /// <summary>How long after its end a forgotten match can still be registered (SESS-ESQ01).</summary>
+        public static readonly TimeSpan LateRegistrationWindow = TimeSpan.FromHours(48);
+
+        /// <summary>Until when a forgotten match can be registered in this ended session; null when it cannot.</summary>
+        public DateTime? LateRegistrationUntil => Status == "Closed" && EndDate is DateTime end ? end + LateRegistrationWindow : null;
+
+        public bool CanRegisterMatches() => IsActive || (LateRegistrationUntil is DateTime until && DateTime.UtcNow < until);
 
         /// <summary>
         /// Verifica se a sessão deve ser cancelada automaticamente pelo job.

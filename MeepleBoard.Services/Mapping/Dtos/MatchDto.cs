@@ -8,6 +8,9 @@ namespace MeepleBoard.Services.DTOs
         [System.Text.Json.Serialization.JsonIgnore]
         public bool Replayed { get; set; }
 
+        /// <summary>When the match was registered (e.g. a forgotten match registered after its session ended).</summary>
+        public DateTime CreatedAt { get; set; }
+
         public Guid Id { get; init; } = Guid.NewGuid();
         public Guid? CreatorId { get; init; }
 
