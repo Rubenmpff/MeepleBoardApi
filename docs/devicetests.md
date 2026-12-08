@@ -85,7 +85,7 @@ Em `tools/DeviceTestApi/*.cjs`, com a API DeviceTests a correr:
 | Rankings e cartão | `verify-friend-rankings`, `verify-world-rankings`, `verify-match-card-export` (lê PNG exportados com `image-metadata.swift`) |
 | Ferramentas | `verify-disposable` (prova a limpeza), `verify-roteiro-cleanup` |
 
-Verificações SQL do anfitrião: `./scripts/start-device-test-api.sh --verify` (cenários integrados; não correr com a API ativa) e `--verify-sql=schema|writes|dates|rule|invites` (só leitura).
+Verificações SQL do anfitrião: `--verify` foi retirado a 2026-12-08 (os cenários integrados escreviam nas contas do roteiro; todos os verificadores usam pessoas descartáveis) e `--verify-sql=schema|writes|dates|rule|invites` (só leitura).
 
 Os quatro `verify-session-*-sql.ps1` são a verificação SQL das sessões no Windows (o `start-device-test-api.ps1` não tem os modos `--verify-sql`) e mantêm-se. Não são corridos desde 2026-10-06.
 

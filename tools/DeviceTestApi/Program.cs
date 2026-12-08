@@ -76,11 +76,14 @@ FriendRankingEndpoints.Map(app);
 await DeviceDatabase.Prepare(app.Services, dataPath, connection);
 if (args.Contains("--audit-only")) return;
 Console.WriteLine("DeviceTests ready on port 5099; synthetic accounts: " + Path.Combine(dataPath, "accounts.json"));
+// The integrated scenarios (SqlHttpChecks) wrote to the roteiro accounts (accounts.json); they are retired: every
+// verifier now uses disposable people (disposable.cjs). Their old data is listed for the final roteiro preparation (ROT-DATA01).
 if (args.Contains("--verify")) {
-    await app.StartAsync();
-    await SqlHttpChecks.Run(app.Services, dataPath);
-    await app.StopAsync();
-} else await app.RunAsync();
+    Console.Error.WriteLine("--verify is retired: it wrote to the roteiro accounts. Use the disposable verifiers in tools/DeviceTestApi and the app's tools/device-tests.");
+    Environment.ExitCode = 2;
+    return;
+}
+await app.RunAsync();
 
 public static class DeviceDatabase {
     public static async Task Prepare(IServiceProvider services, string dataPath, string connection) {
