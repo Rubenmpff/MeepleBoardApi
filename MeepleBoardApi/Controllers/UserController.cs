@@ -1,3 +1,4 @@
+using MeepleBoard.Services.Mapping.Dtos;
 ﻿using MeepleBoard.CrossCutting.Security;
 using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Interfaces;
@@ -194,7 +195,33 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
+
+        /// <summary>PERF01: the caller changes their user name (same rules as registration; 409 when taken).</summary>
+        [Authorize]
+        [HttpPatch("me/profile")]
+        public async Task<ActionResult> UpdateProfile([FromBody] UpdateProfileDto dto, [FromServices] IAuthService auth)
+        {
+            if (dto == null) return BadRequest(new { message = "Os dados são obrigatórios." });
+            return AccountResult(await auth.ChangeUserNameAsync(User.GetUserId(), dto.UserName ?? ""));
+        }
+
+        /// <summary>PERF01: the caller changes their password (current one required); every session ends.</summary>
+        [Authorize]
+        [HttpPost("me/password")]
+        public async Task<ActionResult> ChangePassword([FromBody] ChangePasswordDto dto, [FromServices] IAuthService auth)
+        {
+            if (dto == null) return BadRequest(new { message = "Os dados são obrigatórios." });
+            return AccountResult(await auth.ChangePasswordAsync(User.GetUserId(), dto.CurrentPassword ?? "", dto.NewPassword ?? ""));
+        }
+
+        private ActionResult AccountResult(AuthenticationResultDto result) => result.IsSuccess ? NoContent()
+            : result.Code == "username_taken" ? Conflict(new { code = result.Code, message = result.Message })
+            : result.Code == "too_many_attempts" ? StatusCode(429, new { code = result.Code, message = result.Message })
+            : BadRequest(new { code = result.Code, message = result.Message ?? result.Errors?.FirstOrDefault(), errors = result.Errors });
     }
+
+    public class UpdateProfileDto { public string? UserName { get; set; } }
+    public class ChangePasswordDto { public string? CurrentPassword { get; set; } public string? NewPassword { get; set; } }
 
     public class UpdatePushTokenDto
     {

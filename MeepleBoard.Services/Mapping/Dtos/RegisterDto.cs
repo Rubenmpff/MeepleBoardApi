@@ -17,5 +17,9 @@ namespace MeepleBoard.Services.DTOs
 
         // 🔹 Novo campo para definir se o registro vem de um mobile app
         public bool IsMobile { get; set; } = false;
+
+        /// <summary>C12/D8: the exact current versions accepted when creating the account (older clients send none:
+        /// nothing is recorded and they are asked at their first entry).</summary>
+        public List<Guid>? AcceptedLegalDocumentIds { get; set; }
     }
 }

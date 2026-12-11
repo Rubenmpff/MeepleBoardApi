@@ -145,6 +145,76 @@ BEGIN
     VALUES (N'20261208104341_AddNotificationPreferences', N'9.0.2');
 END;
 
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261211091805_AddLegalDocuments'
+)
+BEGIN
+    CREATE TABLE [LegalDocuments] (
+        [Id] uniqueidentifier NOT NULL,
+        [Kind] int NOT NULL,
+        [Version] nvarchar(40) NOT NULL,
+        [Title] nvarchar(120) NOT NULL,
+        [Url] nvarchar(400) NOT NULL,
+        [RequiresAcceptance] bit NOT NULL,
+        [PublishedAt] datetime2 NOT NULL,
+        [PublishedById] uniqueidentifier NOT NULL,
+        CONSTRAINT [PK_LegalDocuments] PRIMARY KEY ([Id])
+    );
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261211091805_AddLegalDocuments'
+)
+BEGIN
+    CREATE TABLE [LegalAcceptances] (
+        [Id] uniqueidentifier NOT NULL,
+        [UserId] uniqueidentifier NOT NULL,
+        [LegalDocumentId] uniqueidentifier NOT NULL,
+        [Kind] int NOT NULL,
+        [Version] nvarchar(40) NOT NULL,
+        [Source] nvarchar(20) NOT NULL,
+        [AcceptedAt] datetime2 NOT NULL,
+        CONSTRAINT [PK_LegalAcceptances] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_LegalAcceptances_AspNetUsers_UserId] FOREIGN KEY ([UserId]) REFERENCES [AspNetUsers] ([Id]) ON DELETE CASCADE,
+        CONSTRAINT [FK_LegalAcceptances_LegalDocuments_LegalDocumentId] FOREIGN KEY ([LegalDocumentId]) REFERENCES [LegalDocuments] ([Id]) ON DELETE NO ACTION
+    );
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261211091805_AddLegalDocuments'
+)
+BEGIN
+    CREATE INDEX [IX_LegalAcceptances_LegalDocumentId] ON [LegalAcceptances] ([LegalDocumentId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261211091805_AddLegalDocuments'
+)
+BEGIN
+    CREATE UNIQUE INDEX [IX_LegalAcceptances_UserId_LegalDocumentId] ON [LegalAcceptances] ([UserId], [LegalDocumentId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261211091805_AddLegalDocuments'
+)
+BEGIN
+    CREATE UNIQUE INDEX [IX_LegalDocuments_Kind_Version] ON [LegalDocuments] ([Kind], [Version]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261211091805_AddLegalDocuments'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261211091805_AddLegalDocuments', N'9.0.2');
+END;
+
 COMMIT;
 GO
 

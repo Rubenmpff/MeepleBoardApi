@@ -20,6 +20,7 @@ namespace MeepleBoard.Services.Implementations
         private readonly IEmailResendLogRepository _emailResendLogRepository;
         private readonly IMapper _mapper;
         private readonly EmailRequestThrottle _throttle;
+        private readonly ILegalService? _legal;
         private readonly LoginAttemptGuard _loginGuard;
 
 
@@ -49,8 +50,10 @@ namespace MeepleBoard.Services.Implementations
             IEmailResendLogRepository emailResendLogRepository,
             IMapper mapper,
             EmailRequestThrottle throttle,
-            LoginAttemptGuard? loginGuard = null)
+            LoginAttemptGuard? loginGuard = null,
+            ILegalService? legal = null)
         {
+            _legal = legal;
             _userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
             _emailService = emailService ?? throw new ArgumentNullException(nameof(emailService));
             _tokenService = tokenService ?? throw new ArgumentNullException(nameof(tokenService));
@@ -75,6 +78,15 @@ namespace MeepleBoard.Services.Implementations
             if (existingUser != null)
                 return AuthenticationFailed("Email is already registered.");
 
+            // C12/D8: accepted versions must be the current ones, checked before the account exists.
+            var accepted = registerDto.AcceptedLegalDocumentIds?.Distinct().ToList() ?? new List<Guid>();
+            if (accepted.Count > 0 && _legal != null)
+            {
+                var current = (await _legal.GetCurrentAsync()).Where(d => d.RequiresAcceptance).Select(d => d.Id).ToHashSet();
+                if (accepted.Any(id => !current.Contains(id)))
+                    return new AuthenticationResultDto { IsSuccess = false, Code = "legal_stale", Message = LegalService.StaleVersion, Errors = Array.Empty<string>() };
+            }
+
             var user = new User(registerDto.UserName, registerDto.Email, "Local");
 
             try
@@ -89,6 +101,9 @@ namespace MeepleBoard.Services.Implementations
                     await _userManager.DeleteAsync(user); // Elimina o utilizador se não for possível adicionar o papel
                     return AuthenticationFailed("Failed to assign role to user.");
                 }
+
+                if (accepted.Count > 0 && _legal != null)
+                    await _legal.AcceptAsync(user.Id, accepted, "registration");
 
                 var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
                 var email = user.Email ?? throw new InvalidOperationException("User email cannot be null.");
@@ -328,6 +343,51 @@ namespace MeepleBoard.Services.Implementations
 
         private static AuthenticationResultDto EmailRequestAccepted() =>
             new() { IsSuccess = true, Message = EmailRequestAcceptedMessage, Code = EmailRequestAcceptedCode };
+
+        /// <summary>PERF01: the current password is required; the new one follows the same rules as registration.
+        /// Every session ends (other devices, and this one signs in again with the new password).</summary>
+        public async Task<AuthenticationResultDto> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword)
+        {
+            if (string.IsNullOrEmpty(currentPassword) || string.IsNullOrEmpty(newPassword)) return AuthenticationFailed("Indica a palavra-passe atual e a nova.");
+            var user = await _userManager.FindByIdAsync(userId.ToString());
+            if (user == null || user.DeletedAt.HasValue) return AuthenticationFailed("Utilizador não encontrado.");
+            // Wrong current passwords count like failed sign-ins of this account (the same guard and limits).
+            var key = user.Email ?? user.Id.ToString();
+            if (!_loginGuard.IsAllowed(key, "change-password"))
+                return new AuthenticationResultDto { IsSuccess = false, Message = TooManyAttemptsMessage, Code = TooManyAttemptsCode };
+            var result = await _userManager.ChangePasswordAsync(user, currentPassword, newPassword);
+            if (!result.Succeeded)
+            {
+                if (result.Errors.Any(e => e.Code == "PasswordMismatch"))
+                {
+                    _loginGuard.RecordFailure(key, "change-password");
+                    return new AuthenticationResultDto { IsSuccess = false, Code = "current_password", Message = "A palavra-passe atual não está correta.", Errors = Array.Empty<string>() };
+                }
+                return AuthenticationFailed(result.Errors.Select(e => e.Description).ToArray());
+            }
+            _loginGuard.RecordSuccess(key, "change-password");
+            user.EndAllSessions(DateTime.UtcNow);
+            await _userManager.UpdateAsync(user);
+            await _tokenService.RevokeAllTokensForUserAsync(user.Id);
+            return AuthenticationSuccess("Palavra-passe alterada.");
+        }
+
+        /// <summary>PERF01: the same rules as registration (characters, unique, content filter); never a technical marker.</summary>
+        public async Task<AuthenticationResultDto> ChangeUserNameAsync(Guid userId, string userName)
+        {
+            var name = userName?.Trim() ?? "";
+            if (name.Length < 3 || name.Length > 30) return AuthenticationFailed("O nome de utilizador tem de ter entre 3 e 30 caracteres.");
+            if (!Calculators.ContentFilter.IsAllowed(name) || User.IsDeletedMarker(name)) return AuthenticationFailed(Calculators.ContentFilter.Message);
+            var user = await _userManager.FindByIdAsync(userId.ToString());
+            if (user == null || user.DeletedAt.HasValue) return AuthenticationFailed("Utilizador não encontrado.");
+            if (string.Equals(user.UserName, name, StringComparison.Ordinal)) return AuthenticationSuccess("Sem alterações.");
+            var result = await _userManager.SetUserNameAsync(user, name);
+            if (!result.Succeeded)
+                return result.Errors.Any(e => e.Code == "DuplicateUserName")
+                    ? new AuthenticationResultDto { IsSuccess = false, Code = "username_taken", Message = "Esse nome de utilizador já está a ser usado.", Errors = Array.Empty<string>() }
+                    : AuthenticationFailed(result.Errors.Select(e => e.Description).ToArray());
+            return AuthenticationSuccess("Nome de utilizador alterado.");
+        }
 
         private static AuthenticationResultDto TooManyRequests() =>
             new() { IsSuccess = false, Message = TooManyRequestsMessage, Code = TooManyRequestsCode };

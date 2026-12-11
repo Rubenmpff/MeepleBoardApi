@@ -314,6 +314,11 @@ public static class DisposableFixture {
         // The stored files of the diary photos that go with these matches (otherwise they stay behind as orphans).
         var files = (await db.MatchJournalEntries.AsNoTracking().Where(e => matches.Contains(e.MatchId)).ToListAsync()).SelectMany(e => e.PhotoUrls).ToList();
         var games = await db.Matches.Where(m => matches.Contains(m.Id)).Select(m => m.GameId).Distinct().ToListAsync();
+        // C12/D8: legal versions published by these (administrator) people go, with every acceptance of them, so a run never
+        // leaves a version that would ask the roteiro accounts to accept it; their own acceptances go with them (cascade).
+        var documents = await db.LegalDocuments.Where(d => everyone.Contains(d.PublishedById)).Select(d => d.Id).ToListAsync();
+        await db.LegalAcceptances.Where(a => documents.Contains(a.LegalDocumentId) || everyone.Contains(a.UserId)).ExecuteDeleteAsync();
+        await db.LegalDocuments.Where(d => documents.Contains(d.Id)).ExecuteDeleteAsync();
         await db.CampaignMatches.Where(c => matches.Contains(c.MatchId)).ExecuteDeleteAsync();
         await db.Matches.Where(m => matches.Contains(m.Id)).ExecuteDeleteAsync();
         await db.GameSessions.Where(s => everyone.Contains(s.OrganizerId) || s.Players.Any(p => everyone.Contains(p.UserId))).ExecuteDeleteAsync();

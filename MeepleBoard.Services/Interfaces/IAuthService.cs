@@ -30,6 +30,12 @@ namespace MeepleBoard.Services.Interfaces
         /// </summary>
         Task<AuthenticationResultDto> ResetPasswordAsync(ResetPasswordDto resetPasswordDto);
 
+        /// <summary>PERF01: change the password (current one required); every session ends.</summary>
+        Task<AuthenticationResultDto> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword);
+
+        /// <summary>PERF01: change the user name (same rules as registration).</summary>
+        Task<AuthenticationResultDto> ChangeUserNameAsync(Guid userId, string userName);
+
         Task<AuthenticationResultDto> ResendConfirmationEmailAsync(string email, bool isMobile);
 
         /// <summary>

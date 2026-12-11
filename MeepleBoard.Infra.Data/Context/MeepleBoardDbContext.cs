@@ -56,6 +56,8 @@ namespace MeepleBoard.Infra.Data.Context
         public DbSet<UserBlock> UserBlocks { get; set; }
         public DbSet<UserReport> UserReports { get; set; }
         public DbSet<PhotoReport> PhotoReports { get; set; }
+        public DbSet<LegalDocument> LegalDocuments { get; set; }
+        public DbSet<LegalAcceptance> LegalAcceptances { get; set; }
 
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
@@ -403,6 +405,23 @@ namespace MeepleBoard.Infra.Data.Context
                 b.HasOne(r => r.Publication).WithMany(p => p.Reports).HasForeignKey(r => r.PublicationId).OnDelete(DeleteBehavior.Cascade);
                 b.HasOne(r => r.Reporter).WithMany().HasForeignKey(r => r.ReporterId).OnDelete(DeleteBehavior.Restrict);
                 b.HasIndex(r => new { r.PublicationId, r.ReporterId });
+            });
+
+            // C12/D8: published versions of the legal documents and who accepted which version, when.
+            modelBuilder.Entity<LegalDocument>(b =>
+            {
+                b.Property(x => x.Version).HasMaxLength(40).IsRequired();
+                b.Property(x => x.Title).HasMaxLength(120).IsRequired();
+                b.Property(x => x.Url).HasMaxLength(400).IsRequired();
+                b.HasIndex(x => new { x.Kind, x.Version }).IsUnique();
+            });
+            modelBuilder.Entity<LegalAcceptance>(b =>
+            {
+                b.Property(x => x.Version).HasMaxLength(40).IsRequired();
+                b.Property(x => x.Source).HasMaxLength(20).IsRequired();
+                b.HasOne<LegalDocument>().WithMany().HasForeignKey(x => x.LegalDocumentId).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(x => new { x.UserId, x.LegalDocumentId }).IsUnique();
             });
 
             modelBuilder.Entity<UserBlock>(b =>

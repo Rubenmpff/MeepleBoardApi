@@ -182,10 +182,12 @@ public static class DeviceDatabase {
                 "REFERENCES [Matches] ([Id]) ON DELETE CASCADE", "REFERENCES [AspNetUsers] ([Id]) ON DELETE CASCADE",
                 "REFERENCES [MatchJournalEntries] ([Id]) ON DELETE CASCADE", "REFERENCES [MatchExperiencePublications] ([Id]) ON DELETE CASCADE",
                 // An expansion used in a match: a game in use cannot be deleted (stage 5.1).
-                "REFERENCES [Games] ([Id]) ON DELETE NO ACTION"];
+                "REFERENCES [Games] ([Id]) ON DELETE NO ACTION",
+                // C12/D8: an accepted legal version can never be deleted (6.7).
+                "REFERENCES [LegalDocuments] ([Id]) ON DELETE NO ACTION"];
             var auditedSql = approvedResourceKeys.Aggregate(sql.Replace(approvedDefaultDrop, ""), (text, clause) => text.Replace(clause, ""));
             if (auditedSql.Contains("DROP ") || auditedSql.Contains("UPDATE [Matches]") || auditedSql.Contains("DELETE ")) throw new Exception("Unexpected destructive migration SQL");
-            Console.WriteLine("Migration audit passed: model matches snapshot; idempotent registration key (two nullable columns, one filtered unique index); match expansions table and deferred-rating column (5.1); nullable CreatorId, one filtered index and nullable rating widened to float, four nullable outcome columns, two session close-time columns, two new resource tables, two nullable resource columns, four nullable game sheet columns, a nullable planned game (set null on delete), a nullable duration method, an off-by-default duration sharing preference, two rating counts and the experience publication and report tables, and the blocks, people/photo reports and suspension columns.");
+            Console.WriteLine("Migration audit passed: model matches snapshot; legal documents and acceptances (two new tables, 6.7); three notification preference columns, on by default (6.6); idempotent registration key (two nullable columns, one filtered unique index); match expansions table and deferred-rating column (5.1); nullable CreatorId, one filtered index and nullable rating widened to float, four nullable outcome columns, two session close-time columns, two new resource tables, two nullable resource columns, four nullable game sheet columns, a nullable planned game (set null on delete), a nullable duration method, an off-by-default duration sharing preference, two rating counts and the experience publication and report tables, and the blocks, people/photo reports and suspension columns.");
             if (Environment.GetCommandLineArgs().Contains("--audit-only")) return;
         }
         // All SQL access derives from the same validated exclusive test connection.

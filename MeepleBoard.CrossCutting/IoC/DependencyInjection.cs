@@ -126,6 +126,10 @@ namespace MeepleBoard.CrossCutting.IoC
                 CommunityRepository>();
 
             services.AddScoped<
+                ILegalRepository,
+                LegalRepository>();
+
+            services.AddScoped<
                 IStatisticsRepository,
                 StatisticsRepository>();
 
@@ -210,6 +214,10 @@ namespace MeepleBoard.CrossCutting.IoC
             services.AddScoped<
                 ICommunityService,
                 CommunityService>();
+
+            services.AddScoped<
+                ILegalService,
+                LegalService>();
 
             services.AddScoped<
                 IGameDurationService,
