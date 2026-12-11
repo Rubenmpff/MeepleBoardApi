@@ -439,6 +439,8 @@ app.UseIpRateLimiting();
 // ======================================================
 
 app.UseAuthentication();
+// C12/D8: a current legal version still to accept is enforced here too, not only by the app.
+app.UseLegalAcceptanceGate();
 app.UseAuthorization();
 
 // ======================================================

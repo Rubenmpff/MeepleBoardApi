@@ -3,6 +3,7 @@ using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Mapping.Dtos;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace MeepleBoardApi.Controllers
 {
@@ -27,9 +28,14 @@ namespace MeepleBoardApi.Controllers
         /// <summary>The caller accepts exact current versions (409 when a version is no longer current).</summary>
         [Authorize]
         [HttpPost("me/accept")]
-        public async Task<IActionResult> Accept([FromBody] AcceptLegalDto dto, CancellationToken ct)
+        public async Task<IActionResult> Accept([FromBody] AcceptLegalDto dto, [FromServices] IMemoryCache? cache, CancellationToken ct)
         {
-            try { await _legal.AcceptAsync(User.GetUserId(), dto?.DocumentIds ?? new List<Guid>(), "prompt", ct); return NoContent(); }
+            try
+            {
+                await _legal.AcceptAsync(User.GetUserId(), dto?.DocumentIds ?? new List<Guid>(), "prompt", ct);
+                cache?.Remove(MeepleBoardApi.LegalAcceptanceGate.CacheKey(User.GetUserId())); // the gate opens at once
+                return NoContent();
+            }
             catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
             catch (InvalidOperationException ex) { return Conflict(new { code = "legal_stale", message = ex.Message }); }
         }

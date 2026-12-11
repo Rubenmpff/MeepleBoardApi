@@ -66,7 +66,7 @@ builder.Services.AddSingleton<Hangfire.IBackgroundJobClient, DisabledBackgroundJ
 // The only job that runs is the real session auto-close job, on a timer (Hangfire runs it in production).
 if (!args.Contains("--verify") && !args.Contains("--audit-only")) builder.Services.AddHostedService<DeviceSessionAutoClose>();
 await using var app = builder.Build();
-app.UseCors(); app.UseAuthentication(); app.UseRateLimiter(); app.UseAuthorization(); app.MapControllers();
+app.UseCors(); app.UseAuthentication(); MeepleBoardApi.LegalAcceptanceGate.UseLegalAcceptanceGate(app); app.UseRateLimiter(); app.UseAuthorization(); app.MapControllers();
 app.MapGet("/device-test/health", () => new { environment = "DeviceTests", database = "MeepleBoard_DeviceTests", externalDelivery = false });
 SessionCloseFixture.Map(app, dataPath);
 AccountDeletionFixture.Map(app, dataPath);
