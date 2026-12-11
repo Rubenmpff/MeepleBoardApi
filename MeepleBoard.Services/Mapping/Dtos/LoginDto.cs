@@ -4,11 +4,11 @@ namespace MeepleBoard.Services.DTOs
 {
     public class LoginDto
     {
-        [Required(ErrorMessage = "O e-mail é obrigatório.")]
-        [EmailAddress(ErrorMessage = "E-mail inválido.")]
+        [Required(ErrorMessage = "O email é obrigatório.")]
+        [EmailAddress(ErrorMessage = "Email inválido.")]
         public string Email { get; set; } = string.Empty;
 
-        [Required(ErrorMessage = "A senha é obrigatória.")]
+        [Required(ErrorMessage = "A palavra-passe é obrigatória.")]
         public string Password { get; set; } = string.Empty;
 
         /// <summary>

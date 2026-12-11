@@ -18,7 +18,7 @@ public static class DisposableFixture {
     const string RecordFile = "disposable-people.json";
     public const string ResourcePrefix = "https://example.org/meepleboard-device-test/disposable/";
 
-    public sealed record PersonSpec(string Role, bool Admin = false, string? Privacy = null, bool? Contributes = null, List<LibrarySpec>? Library = null);
+    public sealed record PersonSpec(string Role, bool Admin = false, string? Privacy = null, bool? Contributes = null, List<LibrarySpec>? Library = null, bool Unconfirmed = false);
     public sealed record LibrarySpec(string Game, string Status, decimal? Price = null);
     // Keep: people for a manual validation (the iPhone), never swept; removed only by DELETE /fixture.
     public sealed record PeopleRequest(string Label, List<PersonSpec> People, List<List<string>>? Friends = null, List<List<string>>? Pending = null, bool Keep = false);
@@ -51,7 +51,7 @@ public static class DisposableFixture {
                 foreach (var p in r.People) {
                     var role = new string(p.Role.Where(c => char.IsLetterOrDigit(c) || c == '-').ToArray());
                     var email = $"desc-{label}-{role}-{stamp}@meepleboard.test"; var password = Password();
-                    var user = new User($"Teste-{role}-{stamp}", email, "Local") { EmailConfirmed = true };
+                    var user = new User($"Teste-{role}-{stamp}", email, "Local") { EmailConfirmed = !p.Unconfirmed }; // ERR01: an unconfirmed person on request
                     var created = await users.CreateAsync(user, password);
                     if (!created.Succeeded) return Results.Problem(string.Join(",", created.Errors.Select(e => e.Code)));
                     await users.AddToRoleAsync(user, "User");

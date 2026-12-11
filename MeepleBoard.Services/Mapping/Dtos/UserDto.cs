@@ -10,8 +10,8 @@ namespace MeepleBoard.Services.DTOs
     {
         public Guid Id { get; set; }
 
-        [Required(ErrorMessage = "O nome de usuário é obrigatório.")]
-        [MaxLength(100, ErrorMessage = "O nome de usuário deve ter no máximo 100 caracteres.")]
+        [Required(ErrorMessage = "O nome de utilizador é obrigatório.")]
+        [MaxLength(100, ErrorMessage = "O nome de utilizador deve ter no máximo 100 caracteres.")]
         public string UserName { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "O email é obrigatório.")]

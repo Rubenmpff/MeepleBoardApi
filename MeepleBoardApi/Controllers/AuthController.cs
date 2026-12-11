@@ -145,6 +145,8 @@ namespace MeepleBoardApi.Controllers
                 return BadRequest(new
                 {
                     success = false,
+                    // ERR01: stable code (missing_credentials, invalid_credentials, email_not_confirmed).
+                    code = result.Code,
 
                     message =
                         result.Message

@@ -4,11 +4,11 @@ namespace MeepleBoard.Services.DTOs
 {
     public class ExternalLoginDto
     {
-        [Required(ErrorMessage = "O nome do usuário é obrigatório.")]
+        [Required(ErrorMessage = "O nome do utilizador é obrigatório.")]
         public string Name { get; set; } = string.Empty;
 
-        [Required(ErrorMessage = "O e-mail é obrigatório.")]
-        [EmailAddress(ErrorMessage = "Formato de e-mail inválido.")]
+        [Required(ErrorMessage = "O email é obrigatório.")]
+        [EmailAddress(ErrorMessage = "Formato de email inválido.")]
         public string Email { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "O provedor de autenticação é obrigatório.")]

@@ -21,7 +21,7 @@ namespace MeepleBoard.Services.DTOs
         /// <summary>
         /// Identificador do usuário (Obrigatório).
         /// </summary>
-        [Required(ErrorMessage = "O ID do usuário é obrigatório.")]
+        [Required(ErrorMessage = "O ID do utilizador é obrigatório.")]
         public Guid UserId { get; init; }
 
         /// <summary>

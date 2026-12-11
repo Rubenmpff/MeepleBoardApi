@@ -72,11 +72,11 @@ namespace MeepleBoard.Services.Implementations
 
             // The name is seen by others (search, matches, publications).
             if (!Calculators.ContentFilter.IsAllowed(registerDto.UserName))
-                return AuthenticationFailed(Calculators.ContentFilter.Message);
+                return Failed("content_filter", Calculators.ContentFilter.Message);
 
             var existingUser = await _userManager.FindByEmailAsync(registerDto.Email);
             if (existingUser != null)
-                return AuthenticationFailed("Email is already registered.");
+                return Failed("email_taken", "Email is already registered.");
 
             // C12/D8: accepted versions must be the current ones, checked before the account exists.
             var accepted = registerDto.AcceptedLegalDocumentIds?.Distinct().ToList() ?? new List<Guid>();
@@ -93,7 +93,7 @@ namespace MeepleBoard.Services.Implementations
             {
                 var result = await _userManager.CreateAsync(user, registerDto.Password);
                 if (!result.Succeeded)
-                    return AuthenticationFailed(result.Errors.Select(e => e.Description).ToArray());
+                    return Failed(IdentityCode(result.Errors), result.Errors.Select(e => e.Description).ToArray());
 
                 var roleResult = await _userManager.AddToRoleAsync(user, UserRole.User.ToString());
                 if (!roleResult.Succeeded)
@@ -125,7 +125,7 @@ namespace MeepleBoard.Services.Implementations
         public async Task<AuthenticationResultDto> LoginAsync(LoginDto loginDto, string deviceInfo, string? clientAddress = null)
         {
             if (string.IsNullOrWhiteSpace(loginDto.Email) || string.IsNullOrWhiteSpace(loginDto.Password))
-                return AuthenticationFailed("Email and password are required.");
+                return Failed("missing_credentials", "Email and password are required.");
 
             // Checked before the account is looked up, so an unknown address answers exactly like a known one.
             if (!_loginGuard.IsAllowed(loginDto.Email, clientAddress))
@@ -135,13 +135,13 @@ namespace MeepleBoard.Services.Implementations
             if (user == null || !await _userManager.CheckPasswordAsync(user, loginDto.Password))
             {
                 _loginGuard.RecordFailure(loginDto.Email, clientAddress);
-                return AuthenticationFailed("Invalid credentials.");
+                return Failed("invalid_credentials", "Invalid credentials.");
             }
 
             _loginGuard.RecordSuccess(loginDto.Email, clientAddress);
 
             if (!user.EmailConfirmed)
-                return AuthenticationFailed("Please confirm your email before logging in.");
+                return Failed("email_not_confirmed", "Please confirm your email before logging in.");
 
             // Administrative suspension (not Identity's lockout): the person learns it and until when, never by whom.
             if (user.IsSuspended(DateTime.UtcNow))
@@ -171,11 +171,11 @@ namespace MeepleBoard.Services.Implementations
         public async Task<AuthenticationResultDto> ConfirmEmailAsync(string token, string email)
         {
             if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(token))
-                return AuthenticationFailed("Invalid token or email.");
+                return Failed("invalid_token", "Invalid token or email.");
 
             var user = await _userManager.FindByEmailAsync(email);
             if (user == null)
-                return AuthenticationFailed("User not found.");
+                return Failed("invalid_token", "User not found.");
 
             if (user.EmailConfirmed)
                 return AuthenticationSuccess("Email already confirmed. You can now log in.");
@@ -185,7 +185,7 @@ namespace MeepleBoard.Services.Implementations
 
             return result.Succeeded
                 ? AuthenticationSuccess("Email confirmed successfully. You can now log in.")
-                : AuthenticationFailed("Invalid or expired token.");
+                : Failed("invalid_token", "Invalid or expired token.");
         }
 
         // Pedido de redefinição de palavra-passe
@@ -247,11 +247,11 @@ namespace MeepleBoard.Services.Implementations
                 var tokenError = result.Errors.FirstOrDefault(e => e.Code == "InvalidToken");
                 if (tokenError != null)
                 {
-                    return AuthenticationFailed("This password reset link is no longer valid. Please request a new one.");
+                    return Failed("invalid_token", "This password reset link is no longer valid. Please request a new one.");
                 }
 
                 var errorMessages = result.Errors.Select(e => e.Description).ToArray();
-                return AuthenticationFailed(errorMessages);
+                return Failed(IdentityCode(result.Errors), errorMessages);
             }
 
             await _tokenService.RevokeTokenAsync(decodedToken);
@@ -387,6 +387,26 @@ namespace MeepleBoard.Services.Implementations
                     ? new AuthenticationResultDto { IsSuccess = false, Code = "username_taken", Message = "Esse nome de utilizador já está a ser usado.", Errors = Array.Empty<string>() }
                     : AuthenticationFailed(result.Errors.Select(e => e.Description).ToArray());
             return AuthenticationSuccess("Nome de utilizador alterado.");
+        }
+
+        /// <summary>ERR01: every refusal carries a stable code; clients decide by it, never by the wording.</summary>
+        private static AuthenticationResultDto Failed(string code, params string[] errors)
+        {
+            var result = AuthenticationFailed(errors);
+            result.Code = code;
+            return result;
+        }
+
+        /// <summary>ERR01: Identity's error codes as the API's stable codes (registration).</summary>
+        public static string IdentityCode(IEnumerable<IdentityError> errors)
+        {
+            var codes = errors.Select(e => e.Code).ToList();
+            if (codes.Contains("DuplicateEmail")) return "email_taken";
+            if (codes.Contains("DuplicateUserName")) return "username_taken";
+            if (codes.Contains("InvalidUserName")) return "invalid_username";
+            if (codes.Contains("InvalidEmail")) return "invalid_email";
+            if (codes.Any(c => c.StartsWith("Password"))) return "password_rules";
+            return "registration_failed";
         }
 
         private static AuthenticationResultDto TooManyRequests() =>

@@ -4,8 +4,8 @@ namespace MeepleBoard.Services.DTOs
 {
     public class ForgotPasswordDto
     {
-        [Required(ErrorMessage = "O e-mail é obrigatório.")]
-        [EmailAddress(ErrorMessage = "Formato de e-mail inválido.")]
+        [Required(ErrorMessage = "O email é obrigatório.")]
+        [EmailAddress(ErrorMessage = "Formato de email inválido.")]
         public string Email { get; set; } = string.Empty;
 
         public bool IsMobile { get; set; } = false;
