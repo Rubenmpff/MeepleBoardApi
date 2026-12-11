@@ -128,8 +128,9 @@ run({ label: 'owndeletion', people: [{ role: 'admin', admin: true }] }, async wo
   assert.equal(session('ofA').name, 'Sessão de A'); assert.equal(session('ofA').location, 'Casa de A'); assert.equal(session('ofA').players, 2);
   const cancelled = (await call(A, 'GET', `/session/${st.sessions.scheduled}`, null, 200)).data;
   assert.equal(cancelled.status, 'Cancelled');
-  assert.ok(!((await call(A, 'GET', '/session/mine', null, 200)).data || []).some(s => s.id === st.sessions.scheduled), 'a cancelled session leaves the lists');
-  pass('sessions: the scheduled one is cancelled (A sees «Cancelled», out of the lists), the running one ended, both and the ended one with a neutral title and no place; A\'s session keeps its text and the anonymised P');
+  // SESS-CANCEL (6.4): a cancelled session stays in the guests' history, said as «Cancelada» (never deleted).
+  assert.equal(((await call(A, 'GET', '/session/mine', null, 200)).data || []).find(s => s.id === st.sessions.scheduled)?.status, 'Cancelled', 'a cancelled session stays in the history as cancelled');
+  pass('sessions: the scheduled one is cancelled (A sees «Cancelled», kept in the history), the running one ended, both and the ended one with a neutral title and no place; A\'s session keeps its text and the anonymised P');
 
   const campaign = key => state.campaigns.find(c => c.id === st.campaigns[key]);
   assert.equal(campaign('transfer').creatorId, A.id); assert.deepEqual(campaign('transfer').creators, [P.id], 'P stays the author');
