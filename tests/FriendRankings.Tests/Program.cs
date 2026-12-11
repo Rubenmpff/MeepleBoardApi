@@ -8,12 +8,15 @@ using Microsoft.EntityFrameworkCore.Migrations.Operations;
 // No SQL connection, secrets or external service is used by these host/schema checks.
 int checks=0;
 void Check(bool value,string message){if(!value)throw new Exception(message);Console.WriteLine("PASS "+message);checks++;}
-foreach(var environment in new[]{"Production","Development","QA","Testing"}){
+foreach(var environment in new[]{"Production","Development","QA","DeviceTests"}){
  var builder=WebApplication.CreateEmptyBuilder(new WebApplicationOptions{EnvironmentName=environment,Args=[]});
  builder.WebHost.UseKestrel();
- builder.Services.AddLogging();await using var app=builder.Build();
- bool denied=false;try{FriendRankingEndpoints.Map(app);}catch(InvalidOperationException){denied=true;}
- Check(denied,"route group refuses "+environment+" before registering endpoints");
+ builder.Services.AddLogging();builder.Services.AddRouting();builder.Services.AddFriendRankings();await using var app=builder.Build();
+ FriendRankingEndpoints.Map(app);
+ var endpoints=((Microsoft.AspNetCore.Routing.IEndpointRouteBuilder)app).DataSources.SelectMany(d=>d.Endpoints).OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>().ToList();
+ var ranking=endpoints.Single(e=>e.RoutePattern.RawText=="/MeepleBoard/friend-rankings/games/{gameId:guid}");
+ Check(endpoints.Count==11 && endpoints.All(e=>e.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAuthorizeData>()!=null)
+  && ranking.Metadata.GetMetadata<Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute>()?.PolicyName=="world-ranking-read","route group registered in "+environment+", every route authenticated, ranking reads rate-limited");
 }
 using(var db=new MeepleBoardDbContext(new DbContextOptionsBuilder<MeepleBoardDbContext>().UseSqlServer("Server=unused;Database=unused;User ID=unused;Password=unused").Options)){
  Check(!db.Database.HasPendingModelChanges(),"EF model matches migration snapshot without opening SQL");

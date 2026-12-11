@@ -3,9 +3,12 @@ using System.Security.Claims;
 using MeepleBoard.CrossCutting.Security;
 using MeepleBoard.Domain.Entities;
 using MeepleBoard.Infra.Data.Context;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using System.Threading.RateLimiting;
 
-// This route group exists only in the isolated DeviceTests host. It never changes journals or publications.
+// Player rankings (RK01), served by the normal API and the DeviceTests host alike. It never changes journals or publications.
 public static partial class FriendRankingEndpoints
 {
     public sealed record Preference(string Visibility, string? ConsentVersion = null);
@@ -21,9 +24,27 @@ public static partial class FriendRankingEndpoints
     sealed record Totals(Guid UserId, int Matches, int Results, int Wins);
     public sealed record RankingRow(Guid UserId, string Name, int Matches, int Results, int Wins, int? Position, bool IsMe);
 
+    // Revision invalidation on every match write, 409 for revision conflicts in the match controllers, and the
+    // per-person limit on worldwide reads. Needs UseRateLimiter after authentication.
+    public static IServiceCollection AddFriendRankings(this IServiceCollection services)
+    {
+        services.AddScoped<RankingRevisionInterceptor>();
+        services.AddDbContext<MeepleBoardDbContext>((sp, options) => options.AddInterceptors(sp.GetRequiredService<RankingRevisionInterceptor>()));
+        services.Configure<MvcOptions>(o => o.Filters.Add<RankingConcurrencyFilter>());
+        services.AddRateLimiter(o => {
+            o.RejectionStatusCode = 429;
+            o.AddPolicy("world-ranking-read", context => {
+                var actor = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
+                return context.Request.Query["scope"] == "world"
+                    ? RateLimitPartition.GetFixedWindowLimiter("world:" + actor, _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true })
+                    : RateLimitPartition.GetNoLimiter("friends:" + actor);
+            });
+        });
+        return services;
+    }
+
     public static void Map(WebApplication app)
     {
-        if (!app.Environment.IsEnvironment("DeviceTests")) throw new InvalidOperationException("Friend rankings are DeviceTests only.");
         var group = app.MapGroup("/MeepleBoard/friend-rankings").RequireAuthorization();
         group.AddEndpointFilter(async (context, next) => {
             try {
@@ -175,9 +196,12 @@ public static partial class FriendRankingEndpoints
         var now=DateTime.UtcNow;var (start,end)=Bounds(period,zone,now);
         var visibility=await db.FriendRankingPreferences.Where(p=>p.UserId==actor).Select(p=>p.Visibility).SingleOrDefaultAsync()??"Off";
         if(visibility=="Off")return Results.Ok(new {visibility,items=Array.Empty<RankingRow>(),myRow=(RankingRow?)null,total=0,empty=true,start,endExclusive=end,asOf=now});
-        var people=await db.Users.AsNoTracking().Where(u=>u.DeletedAt==null && (u.SuspendedAt==null || u.SuspendedUntil!=null && u.SuspendedUntil<=now) &&
+        // From the actor's friendships (index seeks), never a pass over every account.
+        var candidates=await db.Friendships.AsNoTracking().Where(f=>f.Status==FriendshipStatus.Accepted && (f.UserAId==actor || f.UserBId==actor))
+            .Select(f=>f.UserAId==actor?f.UserBId:f.UserAId).ToListAsync();
+        candidates.Add(actor);
+        var people=await db.Users.AsNoTracking().Where(u=>candidates.Contains(u.Id) && u.DeletedAt==null && (u.SuspendedAt==null || u.SuspendedUntil!=null && u.SuspendedUntil<=now) &&
             (u.Id==actor || db.FriendRankingPreferences.Any(p=>p.UserId==u.Id && (p.Visibility=="Friends" || p.Visibility=="Public" && p.PublicConsentAt!=null && p.PublicConsentVersion=="public-v1")) &&
-            db.Friendships.Any(f=>f.Status==FriendshipStatus.Accepted && (f.UserAId==actor && f.UserBId==u.Id || f.UserBId==actor && f.UserAId==u.Id)) &&
             !db.UserBlocks.Any(b=>b.BlockerId==actor && b.BlockedId==u.Id || b.BlockerId==u.Id && b.BlockedId==actor)))
             .Select(u=>new Person(u.Id,u.UserName??"Jogador")).ToListAsync();
         var ids=people.Select(p=>p.UserId).ToList();

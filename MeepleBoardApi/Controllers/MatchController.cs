@@ -44,12 +44,10 @@ namespace MeepleBoardApi.Controllers
             catch (UnauthorizedAccessException) { return Forbid(); }
         }
 
-        // Limited to the isolated host until native export validation is complete.
+        // Only the requester's own export fields (participants only); the image is drawn by the app.
         [HttpGet("{id:guid}/share-card")]
-        public async Task<ActionResult<MatchShareCardDto>> GetShareCard(Guid id, [FromQuery] bool includeOrdinal,
-            [FromServices] IHostEnvironment environment, CancellationToken cancellationToken)
+        public async Task<ActionResult<MatchShareCardDto>> GetShareCard(Guid id, [FromQuery] bool includeOrdinal, CancellationToken cancellationToken)
         {
-            if (!environment.IsEnvironment("DeviceTests")) return NotFound();
             try
             {
                 var card = await _matchService.GetShareCardAsync(id, User.GetUserId(), includeOrdinal, cancellationToken);

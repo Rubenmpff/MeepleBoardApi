@@ -15,7 +15,6 @@ Ambiente isolado onde se desenvolve e testa, incluindo no iPhone. Usa os control
 | BGG | `OfflineCatalog`: catálogo em SQL, sem chamadas ao BGG |
 | Push | Desligado |
 | Jobs | Sem Hangfire. Só o fecho automático das sessões corre, a cada minuto. O `SessionCleanupJob` não corre, por isso sessões agendadas sem confirmações ficam «Agendada». |
-| Rankings de jogadores e cartão de partilha | Só existem aqui |
 | Saúde | `GET /device-test/health` → `environment: DeviceTests`, `database: MeepleBoard_DeviceTests`, `externalDelivery: false` |
 
 ## Proteções
@@ -117,5 +116,5 @@ Cada um tem `teardown`, que remove só esse conjunto. Os passos de cada validaç
 ## Outras ferramentas
 
 - `fetch-bgg-sample.sh`: amostra XML do BGG (precisa de `Bgg__Token`), guardada em `.device-tests/`; é o ponto de partida da classificação BGG e dos filtros dependentes.
-- `--benchmark-world`: mede a consulta do ranking mundial com 2 000 pessoas e 200 000 partidas sintéticas, numa transação sempre anulada.
+- `--benchmark-world`: mede os rankings de jogadores com dados sintéticos numa transação sempre anulada: o Mundial com 2 000 pessoas e 200 000 partidas, e os Amigos de quem tem 300 amigos entre 50 000 contas. Resultado em `.device-tests/world-rankings-benchmark.json`.
 - `scripts/audit-real-copy.sql`: auditoria só de leitura de uma futura cópia restaurada da base real (`MeepleBoard_RealCopy`); recusa outro nome de base.

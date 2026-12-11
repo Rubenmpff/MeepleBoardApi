@@ -1,5 +1,3 @@
-using Microsoft.AspNetCore.RateLimiting;
-using System.Threading.RateLimiting;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AutoMapper;
@@ -40,22 +38,12 @@ var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<str
     ["Jwt:Issuer"] = "MeepleBoardDeviceTests", ["Jwt:Audience"] = "MeepleBoardDeviceTests"
 }).Build();
 builder.Services.AddInfrastructure(config);
-builder.Services.AddScoped<RankingRevisionInterceptor>();
-builder.Services.AddDbContext<MeepleBoardDbContext>((sp, options) => options.AddInterceptors(sp.GetRequiredService<RankingRevisionInterceptor>()));
+builder.Services.AddFriendRankings();
 builder.Services.AddIdentityConfiguration(config);
 builder.Services.Configure<JwtSettings>(o => { o.Key = config["JWT_KEY"]!; o.Issuer = config["Jwt:Issuer"]!; o.Audience = config["Jwt:Audience"]!; o.ExpiryMinutes = 30; });
 builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 builder.Services.AddAuthorization();
-builder.Services.AddRateLimiter(o=>{
-    o.RejectionStatusCode=429;
-    o.AddPolicy("world-ranking-read",context=>{
-        var actor=context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value??context.Connection.RemoteIpAddress?.ToString()??"anonymous";
-        return context.Request.Query["scope"]=="world"
-            ? RateLimitPartition.GetFixedWindowLimiter("world:"+actor,_=>new FixedWindowRateLimiterOptions{PermitLimit=120,Window=TimeSpan.FromMinutes(1),QueueLimit=0,AutoReplenishment=true})
-            : RateLimitPartition.GetNoLimiter("friends:"+actor);
-    });
-});
-builder.Services.AddControllers(o=>o.Filters.Add<RankingConcurrencyFilter>()).AddApplicationPart(typeof(MatchController).Assembly);
+builder.Services.AddControllers().AddApplicationPart(typeof(MatchController).Assembly);
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.RemoveAll<IEmailService>(); builder.Services.AddSingleton<IEmailService>(new OfflineEmail(Path.Combine(dataPath, "outbox")));
 builder.Services.RemoveAll<INotificationService>(); builder.Services.AddSingleton<INotificationService, OfflineNotifications>();

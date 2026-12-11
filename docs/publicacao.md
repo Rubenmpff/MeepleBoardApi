@@ -26,7 +26,7 @@ Estado conhecido: `origin/develop` = `3af0f8b`; última migração esperada no Q
 
 O script destas seis está em `docs/migracoes/2026-12-registo-expansoes.sql` a partir de `20261019181810_AddPublicRankingConsent`, mas o que vale é o script completo gerado a partir da última migração do QA.
 
-Os endpoints dos rankings existem só no DeviceTests, mas as tabelas fazem parte do modelo e do histórico de migrações. Por isso o script tem de ser gerado de novo, a partir da última migração realmente aplicada no QA, antes de qualquer publicação:
+As tabelas dos rankings de jogadores fazem parte do modelo e do histórico de migrações, e os endpoints estão na API normal desde a etapa 7.1. O script tem de ser gerado de novo, a partir da última migração realmente aplicada no QA, antes de qualquer publicação:
 
 ```sh
 dotnet ef migrations script <última-migração-do-QA> --idempotent \

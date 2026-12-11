@@ -117,7 +117,7 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 
 **Gravação atómica:** a partida, os jogadores, a entrada do diário de quem regista e as expansões gravam-se num só `SaveChanges`; um pedido recusado não deixa nada.
 
-**Cartão de partilha** (só DeviceTests): `GET /matches/{id}/share-card` exige participação e devolve apenas nome do jogo, data, modo, resultado próprio, pontuação própria, duração com método e, opcionalmente, o número cronológico da partida para essa pessoa (ordem por data UTC, criação UTC e ID).
+**Cartão de partilha:** `GET /matches/{id}/share-card` exige participação e devolve apenas nome do jogo, data, modo, resultado próprio, pontuação própria, duração com método e, opcionalmente, o número cronológico da partida para essa pessoa (ordem por data UTC, criação UTC e ID).
 
 ## 7. Diário, avaliações e experiências
 
@@ -184,9 +184,9 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 - Indicadores: média, contagens por método, mediana, Q1–Q3 e partidas muito afastadas (só com 5 ou mais valores). Na comunidade, tudo arredondado a 5 minutos e nunca valores individuais; na média pessoal, valores exatos.
 - Sem cache: correções, eliminações e preferências contam na leitura seguinte.
 
-## 12. Rankings de jogadores (só DeviceTests)
+## 12. Rankings de jogadores
 
-As rotas `/friend-rankings` e a migração estão registadas apenas pelo anfitrião DeviceTests; a API normal não as expõe.
+As rotas `/friend-rankings` (`MeepleBoardApi/Rankings`) servem a API normal e o DeviceTests com o mesmo código, registado por `AddFriendRankings` e `FriendRankingEndpoints.Map`: invalidação das declarações em cada escrita de partida, 409 nos conflitos de revisão e limite das leituras do Mundial.
 
 - **Visibilidade** (global, para todos os jogos): Desligado (por omissão), Só eu, Amigos, Público. Público só é aceite com `consentVersion: "public-v1"` e regista a data e a versão do consentimento. Nenhuma preferência existente muda sozinha.
 - **Medidas:** «Mais partidas» (todos os modos, participação declarada) e «Mais vitórias» (só competitivo, vitória explícita, declaração atual e sem contestação aberta). Mostram partidas competitivas e resultados elegíveis em separado. Não medem habilidade.
@@ -195,7 +195,7 @@ As rotas `/friend-rankings` e a migração estão registadas apenas pelo anfitri
 - **Declarações:** «Confirmar que joguei» e «Confirmar o meu resultado» são escolhas separadas, feitas por cada pessoa para si, nunca inferidas. Lotes até 50 partidas, atómicos (409 sem gravação parcial).
 - **Alterações:** mudar resultado, modo ou jogadores invalida as declarações de resultado; mudar jogo ou data invalida também a participação. Pontos, notas, fotografias, avaliações e duração não invalidam.
 - **Contestação:** só participantes da mesma partida. Retira os resultados dessa partida das vitórias até correção e resolução (ou retirada) explícita de cada contestante. Sem prazos, reafirmação nem arbitragem.
-- **Mundial:** continuação por cursor cifrado (10 minutos, invalidado ao reiniciar ou se os dados mudarem, com 409); 120 leituras por minuto por pessoa.
+- **Mundial:** continuação por cursor cifrado (10 minutos, invalidado ao reiniciar ou se os dados mudarem, com 409); 120 leituras por minuto por pessoa. Com várias instâncias da API, a chave do cursor e o limite são por instância.
 
 ## 13. Eliminação de conta
 

@@ -3,7 +3,7 @@ using MeepleBoard.Infra.Data.Context;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
-// Registered only by DeviceTestApi. All tracked match write paths share this atomic invalidation.
+// Registered by AddFriendRankings. All tracked match write paths share this atomic invalidation.
 public sealed class RankingRevisionInterceptor : SaveChangesInterceptor
 {
     public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData data, InterceptionResult<int> result, CancellationToken ct = default)
@@ -53,7 +53,7 @@ public sealed class RankingRevisionInterceptor : SaveChangesInterceptor
     }
 }
 
-// Existing match controllers also report the new revision conflicts as 409 in this host only.
+// Match controllers report revision conflicts as 409.
 public sealed class RankingConcurrencyFilter : Microsoft.AspNetCore.Mvc.Filters.IExceptionFilter
 {
     public void OnException(Microsoft.AspNetCore.Mvc.Filters.ExceptionContext context)

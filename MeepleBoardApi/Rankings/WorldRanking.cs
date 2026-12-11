@@ -24,7 +24,7 @@ public static partial class FriendRankingEndpoints
             return JsonSerializer.Deserialize<PageState>(plain)??throw new Exception();
         }catch{throw new Fault(409,"A lista mudou. Atualiza para continuar.");}
     }
-    static Task<IResult> ReadRanking(MeepleBoardDbContext db,Guid actor,Guid game,string metric,string period,string zone,int offset,int limit,string scope,string? cursor) {
+    public static Task<IResult> ReadRanking(MeepleBoardDbContext db,Guid actor,Guid game,string metric,string period,string zone,int offset,int limit,string scope,string? cursor) {
         if(scope is not ("friends" or "world"))throw new Fault(400,"Âmbito inválido.");
         if(scope=="friends") {if(cursor!=null)throw new Fault(400,"Continuação inválida.");return Ranking(db,actor,game,metric,period,zone,offset,limit);}
         return WorldRanking(db,actor,game,metric,period,zone,offset,limit,cursor);
@@ -69,7 +69,7 @@ public static partial class FriendRankingEndpoints
 
     // Aggregate/rank globally in SQL; the application receives only a visible page and its own row.
     // Revision includes consent, names, totals and the viewer's policy; hash stays inside the encrypted cursor.
-    internal const string WorldSql="""
+    public const string WorldSql="""
         SET NOCOUNT ON;
         WITH Eligible AS (
           SELECT d.UserId, m.Id, p.Outcome, m.GameMode,

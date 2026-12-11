@@ -66,20 +66,14 @@ async Task<string> Expect(HttpMethod method, string path, Guid? user, HttpStatus
 }
 var matchPath = $"/MeepleBoard/matches/{f.Match.Id}";
 var journalPath = $"/MeepleBoard/campaigns/matches/{f.Match.Id}/journal";
-await Check("share card is DeviceTests-only, authenticated, participant-only and contains only export fields", async () => {
+await Check("share card is authenticated, participant-only and contains only export fields", async () => {
     var route = matchPath + "/share-card";
-    await Expect(HttpMethod.Get, route, f.Author, HttpStatusCode.NotFound);
-    var environment = app.Services.GetRequiredService<IHostEnvironment>();
-    var previous = environment.EnvironmentName;
-    try {
-        environment.EnvironmentName = "DeviceTests";
-        await Expect(HttpMethod.Get, route, null, HttpStatusCode.Unauthorized);
-        await Expect(HttpMethod.Get, route, Guid.NewGuid(), HttpStatusCode.Forbidden);
-        using var card = JsonDocument.Parse(await Expect(HttpMethod.Get, route, f.Author, HttpStatusCode.OK));
-        var fields = card.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray();
-        Assert(fields.SequenceEqual(new[] { "gameName", "matchDate", "gameMode", "outcome", "ownScore", "durationInMinutes", "durationMethod", "ordinal", "expansions" }.Order()));
-        Assert(card.RootElement.GetProperty("ordinal").ValueKind == JsonValueKind.Null);
-    } finally { environment.EnvironmentName = previous; }
+    await Expect(HttpMethod.Get, route, null, HttpStatusCode.Unauthorized);
+    await Expect(HttpMethod.Get, route, Guid.NewGuid(), HttpStatusCode.Forbidden);
+    using var card = JsonDocument.Parse(await Expect(HttpMethod.Get, route, f.Author, HttpStatusCode.OK));
+    var fields = card.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray();
+    Assert(fields.SequenceEqual(new[] { "gameName", "matchDate", "gameMode", "outcome", "ownScore", "durationInMinutes", "durationMethod", "ordinal", "expansions" }.Order()));
+    Assert(card.RootElement.GetProperty("ordinal").ValueKind == JsonValueKind.Null);
 });
 await Check("cover URL reaches authorized match/session DTOs; absent image remains absent", async () => {
     const string cover = "https://example.invalid/fixture-cover.png";

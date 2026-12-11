@@ -124,6 +124,8 @@ builder.Services.AddCors(options =>
 // ======================================================
 
 builder.Services.AddInfrastructure(configuration);
+// RK01: player rankings (revision interceptor, 409 filter, worldwide read limit).
+builder.Services.AddFriendRankings();
 builder.Services.AddClientAddress(configuration);
 builder.Services.AddIdentityConfiguration(configuration);
 builder.Services.AddOAuthProviders(configuration);
@@ -441,6 +443,8 @@ app.UseIpRateLimiting();
 app.UseAuthentication();
 // C12/D8: a current legal version still to accept is enforced here too, not only by the app.
 app.UseLegalAcceptanceGate();
+// Per-person limits (worldwide player ranking); needs the authenticated user.
+app.UseRateLimiter();
 app.UseAuthorization();
 
 // ======================================================
@@ -551,6 +555,7 @@ app.UseWhen(
 // ======================================================
 
 app.MapControllers();
+FriendRankingEndpoints.Map(app);
 
 app.MapGet(
     "/",

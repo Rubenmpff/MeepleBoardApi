@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 
 // Synthetic SQL only, in one transaction always rolled back. No prepared person is read or modified.
 public static class WorldRankingBenchmark
@@ -57,7 +58,30 @@ public static class WorldRankingBenchmark
                 await File.WriteAllTextAsync(Path.Combine(dataPath,"world-rankings-query-plan.xml"),string.Join("\n",plans));
                 Console.WriteLine("Actual plans captured: "+plans.Count+"; date index referenced: "+plans.Any(x=>x.Contains("IX_Matches_GameId_MatchDate")));
             }
-            var report=new{people=2000,matchesInGame=100000,matchesOtherGame=100000,cache="one warmup then three measured SQL executions per case; no aggregate application cache",results};
+            // Friends scope through the endpoint's own EF query: 300 friends among 50,000 more accounts with no relation.
+            await using(var friends=await Command("""
+                SET NOCOUNT ON;
+                WITH N AS(SELECT TOP (48000) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) AS N FROM sys.all_objects a CROSS JOIN sys.all_objects b)
+                INSERT AspNetUsers(Id,UserName,NormalizedUserName,EmailConfirmed,PhoneNumberConfirmed,TwoFactorEnabled,LockoutEnabled,AccessFailedCount,CreatedAt,Provider,LibraryPrivacy,ContributesDurationStats)
+                SELECT NEWID(),CONCAT('Synthetic stranger ',N),CONCAT('BENCH-STRANGER-',N),0,0,0,0,0,SYSUTCDATETIME(),'Synthetic',0,0 FROM N;
+                INSERT Friendships(Id,UserAId,UserBId,InitiatorId,Status,CreatedAt)
+                SELECT TOP (300) NEWID(),@actor,UserId,@actor,1,SYSUTCDATETIME() FROM (SELECT DISTINCT d.UserId FROM FriendRankingDeclarations d JOIN Matches m ON m.Id=d.MatchId WHERE m.GameId=@game AND d.UserId<>@actor) f;
+                """)) {friends.Parameters.AddWithValue("@actor",actor);friends.Parameters.AddWithValue("@game",game);await friends.ExecuteNonQueryAsync();}
+            await using var db=new MeepleBoard.Infra.Data.Context.MeepleBoardDbContext(new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<MeepleBoard.Infra.Data.Context.MeepleBoardDbContext>().UseSqlServer(sql).Options);
+            await db.Database.UseTransactionAsync(tx);
+            var friendResults=new List<object>();
+            foreach(var metric in new[]{"matches","wins"})foreach(var period in new[]{"all","30days"}) {
+                var times=new List<double>();int people=0;
+                for(int run=0;run<4;run++) {
+                    var sw=Stopwatch.StartNew();
+                    var answer=await FriendRankingEndpoints.ReadRanking(db,actor,game,metric,period,"UTC",0,30,"friends",null);sw.Stop();
+                    people=(int)(answer as Microsoft.AspNetCore.Http.IValueHttpResult)!.Value!.GetType().GetProperty("total")!.GetValue((answer as Microsoft.AspNetCore.Http.IValueHttpResult)!.Value)!;
+                    if(run>0)times.Add(sw.Elapsed.TotalMilliseconds);
+                }
+                friendResults.Add(new{metric,period,limit=30,ms=times.Select(x=>Math.Round(x,1)),people});
+            }
+            var report=new{people=2000,matchesInGame=100000,matchesOtherGame=100000,cache="one warmup then three measured SQL executions per case; no aggregate application cache",results,
+                friends=new{accounts=50000,friendsWithMatches=300,friendResults}};
             await File.WriteAllTextAsync(Path.Combine(dataPath,"world-rankings-benchmark.json"),JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));
             Console.WriteLine(JsonSerializer.Serialize(report));
         }finally {await tx.RollbackAsync();Console.WriteLine("Synthetic users, games, matches and declarations rolled back; prepared data untouched.");}
