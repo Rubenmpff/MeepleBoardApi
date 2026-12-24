@@ -864,6 +864,21 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.ToTable("LegalDocuments");
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.LibraryEntryTag", b =>
+                {
+                    b.Property<Guid>("LibraryEntryId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TagId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("LibraryEntryId", "TagId");
+
+                    b.HasIndex("TagId");
+
+                    b.ToTable("LibraryEntryTags");
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.Match", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1116,6 +1131,36 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("MatchPlayers");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PersonalTag", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("PersonalTags");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.PhotoReport", b =>
@@ -1853,6 +1898,25 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.LibraryEntryTag", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.UserGameLibrary", "LibraryEntry")
+                        .WithMany()
+                        .HasForeignKey("LibraryEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.PersonalTag", "Tag")
+                        .WithMany("Entries")
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("LibraryEntry");
+
+                    b.Navigation("Tag");
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.Match", b =>
                 {
                     b.HasOne("MeepleBoard.Domain.Entities.Game", "Game")
@@ -1942,6 +2006,17 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Match");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PersonalTag", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.Navigation("User");
                 });
@@ -2137,6 +2212,11 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("Photos");
 
                     b.Navigation("Reports");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PersonalTag", b =>
+                {
+                    b.Navigation("Entries");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.User", b =>

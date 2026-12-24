@@ -42,8 +42,10 @@ builder.Services.AddSingleton<IGameSessionService>(f.SessionService);
 builder.Services.AddSingleton<IMatchPlayerService>(f.PlayerService);
 builder.Services.AddSingleton<IUserService>(f.UserService);
 builder.Services.AddSingleton<IExperienceService>(f.ExperienceService);
+// 7.4: the personal tag routes need a database context to be mapped; a visitor is refused before it is ever opened.
+builder.Services.AddDbContext<MeepleBoardDbContext>(o => o.UseSqlServer("Server=unused.invalid;Database=unused;Integrated Security=True;TrustServerCertificate=True"));
 await using var app = builder.Build();
-app.UseAuthentication(); app.UseAuthorization(); app.MapControllers();
+app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); PersonalTagEndpoints.Map(app);
 await app.StartAsync();
 using var client = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
 int passed = 0;
@@ -210,10 +212,14 @@ var openBefore = new (HttpMethod Method, string Path, object? Body)[] {
     (HttpMethod.Post, "/MeepleBoard/game/import/1", null), (HttpMethod.Get, "/MeepleBoard/BGG/hot", null),
     (HttpMethod.Get, "/MeepleBoard/BGG/search?name=Visitor", null), (HttpMethod.Get, "/MeepleBoard/BGG/1", null),
     (HttpMethod.Post, "/MeepleBoard/BGG/by-ids", new[] { 1 }),
+    // 7.4 personal tags: only the signed-in owner (ownership is verified against SQL in verify-personal-tags.cjs).
+    (HttpMethod.Get, "/MeepleBoard/users/me/tags", null), (HttpMethod.Post, "/MeepleBoard/users/me/tags", new { name = "Visitor" }),
+    (HttpMethod.Patch, $"/MeepleBoard/users/me/tags/{Guid.NewGuid()}", new { name = "Visitor" }), (HttpMethod.Delete, $"/MeepleBoard/users/me/tags/{Guid.NewGuid()}", null),
+    (HttpMethod.Put, $"/MeepleBoard/users/me/games/{f.Game.Id}/tags", new { tagIds = Array.Empty<Guid>() }),
 };
 foreach (var (method, path, body) in openBefore)
     await Check($"visitor is refused: {method} {path}", async () => { await Expect(method, path, null, HttpStatusCode.Unauthorized, body); });
-foreach (var (method, path, body) in openBefore.Where(r => r.Path.StartsWith("/MeepleBoard/users") || (r.Method == HttpMethod.Post && r.Path == "/MeepleBoard/game")))
+foreach (var (method, path, body) in openBefore.Where(r => r.Path.StartsWith("/MeepleBoard/users") && !r.Path.StartsWith("/MeepleBoard/users/me/") || (r.Method == HttpMethod.Post && r.Path == "/MeepleBoard/game")))
     await Check($"a signed-in non-administrator is refused: {method} {path}", async () => { await Expect(method, path, f.Peer, HttpStatusCode.Forbidden, body); });
 await Check("an administrator reaches account management; the own account routes stay open to every signed-in account", async () => {
     await Expect(HttpMethod.Get, "/MeepleBoard/users", f.Admin, HttpStatusCode.NoContent);
@@ -330,7 +336,7 @@ await Check("prepared creator migration is additive; SQL generated only, no data
     return Task.CompletedTask;
 });
 await app.StopAsync();
-Console.WriteLine($"{passed - 1} HTTP authorization tests + 1 offline migration/model check passed; no SQL or external storage registered.");
+Console.WriteLine($"{passed - 1} HTTP authorization tests + 1 offline migration/model check passed; no SQL connection opened or external storage registered.");
 
 public class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {

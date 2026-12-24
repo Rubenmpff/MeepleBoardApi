@@ -23,6 +23,7 @@ Estado conhecido: `origin/develop` = `3af0f8b`; última migração esperada no Q
 - `20261206194708_AddMatchClientRequest` (chave de idempotência do registo: colunas anuláveis `Matches.ClientRequestId` e `Matches.ClientRequestFingerprint` e índice único filtrado por criador; só acrescenta, auditada no arranque do DeviceTests)
 - `20261208104341_AddNotificationPreferences` (NOT01: colunas `AspNetUsers.NotifyInvitations`, `NotifyFriendRequests` e `NotifyMatchActivity`, por omissão 1 para as contas existentes continuarem a receber tudo; só acrescenta)
 - `20261211091805_AddLegalDocuments` (C12/D8: tabelas novas `LegalDocuments` e `LegalAcceptances`; não cria documentos nem aceitações — as contas existentes ficam sem aceitação registada e são chamadas a aceitar na próxima entrada quando o administrador publicar uma versão; só acrescenta)
+- `20261224083945_AddPersonalTags` (7.4: tabelas novas `PersonalTags` e `LibraryEntryTags`; não cria nem altera linhas existentes; as ligações vão com a etiqueta ou com a entrada da coleção, e as etiquetas são apagadas explicitamente com a conta)
 
 O script destas seis está em `docs/migracoes/2026-12-registo-expansoes.sql` a partir de `20261019181810_AddPublicRankingConsent`, mas o que vale é o script completo gerado a partir da última migração do QA.
 

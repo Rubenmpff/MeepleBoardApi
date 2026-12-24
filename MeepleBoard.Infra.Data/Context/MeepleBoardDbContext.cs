@@ -58,6 +58,8 @@ namespace MeepleBoard.Infra.Data.Context
         public DbSet<PhotoReport> PhotoReports { get; set; }
         public DbSet<LegalDocument> LegalDocuments { get; set; }
         public DbSet<LegalAcceptance> LegalAcceptances { get; set; }
+        public DbSet<PersonalTag> PersonalTags { get; set; }
+        public DbSet<LibraryEntryTag> LibraryEntryTags { get; set; }
 
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
@@ -114,6 +116,24 @@ namespace MeepleBoard.Infra.Data.Context
                 b.HasIndex(x => new { x.CreatorId, x.ClientRequestId })
                     .IsUnique()
                     .HasFilter("[ClientRequestId] IS NOT NULL");
+            });
+
+            // 7.4 personal tags: private to their owner. A tag is removed explicitly with the account (no cascade from the
+            // user, so there is one cascade path); links go with the collection entry or with the tag.
+            modelBuilder.Entity<PersonalTag>(b =>
+            {
+                b.HasKey(x => x.Id);
+                b.Property(x => x.Name).HasMaxLength(PersonalTag.MaxLength).IsRequired();
+                b.Property(x => x.NormalizedName).HasMaxLength(PersonalTag.MaxLength).IsRequired();
+                b.HasIndex(x => new { x.UserId, x.NormalizedName }).IsUnique();
+                b.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<LibraryEntryTag>(b =>
+            {
+                b.HasKey(x => new { x.LibraryEntryId, x.TagId });
+                b.HasIndex(x => x.TagId);
+                b.HasOne(x => x.LibraryEntry).WithMany().HasForeignKey(x => x.LibraryEntryId).OnDelete(DeleteBehavior.Cascade);
+                b.HasOne(x => x.Tag).WithMany(t => t.Entries).HasForeignKey(x => x.TagId).OnDelete(DeleteBehavior.Cascade);
             });
 
             // Expansions used in a match: they go with the match; a game in use cannot be deleted.

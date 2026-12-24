@@ -61,6 +61,7 @@ AccountDeletionFixture.Map(app, dataPath);
 RoteiroCleanupFixture.Map(app, dataPath);
 DisposableFixture.Map(app, dataPath);
 FriendRankingEndpoints.Map(app);
+PersonalTagEndpoints.Map(app);
 await DeviceDatabase.Prepare(app.Services, dataPath, connection);
 if (args.Contains("--audit-only")) return;
 Console.WriteLine("DeviceTests ready on port 5099; synthetic accounts: " + Path.Combine(dataPath, "accounts.json"));
@@ -156,6 +157,15 @@ public static class DeviceDatabase {
             if (clientRequest.UpOperations.Count != 3 || !requestColumns.SequenceEqual(new[] { "Matches.ClientRequestFingerprint:True", "Matches.ClientRequestId:True" })
                 || clientRequest.UpOperations[2] is not Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation { Table: "Matches", IsUnique: true, Filter: "[ClientRequestId] IS NOT NULL" })
                 throw new Exception("Unexpected idempotent registration migration changes");
+            // 7.4 personal tags: two new tables only. A tag is never cascaded from its owner (removed explicitly with the
+            // account); links go with the collection entry or with the tag. No existing row is touched.
+            var tags = migrations.CreateMigration(migrations.Migrations["20261224083945_AddPersonalTags"], review.Database.ProviderName!);
+            var tagTables = tags.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.CreateTableOperation>().ToDictionary(t => t.Name);
+            if (tags.UpOperations.Count != 4 || tagTables.Count != 2
+                || tagTables.GetValueOrDefault("PersonalTags") is not { } tagTable || tagTable.ForeignKeys.Single() is not { PrincipalTable: "AspNetUsers", OnDelete: ReferentialAction.Restrict }
+                || tagTables.GetValueOrDefault("LibraryEntryTags") is not { } linkTable || linkTable.ForeignKeys.Count != 2 || linkTable.ForeignKeys.Any(k => k.OnDelete != ReferentialAction.Cascade)
+                || tags.UpOperations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.CreateIndexOperation>().Count() != 2)
+                throw new Exception("Unexpected personal tags migration changes");
             var sql = review.GetService<IMigrator>().GenerateScript("20260824063025_OptimizeGameSearchTokenKey");
             // EF drops only a possible default constraint on this exact column before widening it.
             const string approvedDefaultDrop = "IF @var IS NOT NULL EXEC(N'ALTER TABLE [MatchJournalEntries] DROP CONSTRAINT [' + @var + '];');";
@@ -172,10 +182,12 @@ public static class DeviceDatabase {
                 // An expansion used in a match: a game in use cannot be deleted (stage 5.1).
                 "REFERENCES [Games] ([Id]) ON DELETE NO ACTION",
                 // C12/D8: an accepted legal version can never be deleted (6.7).
-                "REFERENCES [LegalDocuments] ([Id]) ON DELETE NO ACTION"];
+                "REFERENCES [LegalDocuments] ([Id]) ON DELETE NO ACTION",
+                // 7.4: a personal tag link goes with its tag or its collection entry.
+                "REFERENCES [PersonalTags] ([Id]) ON DELETE CASCADE", "REFERENCES [UserGameLibraries] ([Id]) ON DELETE CASCADE"];
             var auditedSql = approvedResourceKeys.Aggregate(sql.Replace(approvedDefaultDrop, ""), (text, clause) => text.Replace(clause, ""));
             if (auditedSql.Contains("DROP ") || auditedSql.Contains("UPDATE [Matches]") || auditedSql.Contains("DELETE ")) throw new Exception("Unexpected destructive migration SQL");
-            Console.WriteLine("Migration audit passed: model matches snapshot; legal documents and acceptances (two new tables, 6.7); three notification preference columns, on by default (6.6); idempotent registration key (two nullable columns, one filtered unique index); match expansions table and deferred-rating column (5.1); nullable CreatorId, one filtered index and nullable rating widened to float, four nullable outcome columns, two session close-time columns, two new resource tables, two nullable resource columns, four nullable game sheet columns, a nullable planned game (set null on delete), a nullable duration method, an off-by-default duration sharing preference, two rating counts and the experience publication and report tables, and the blocks, people/photo reports and suspension columns.");
+            Console.WriteLine("Migration audit passed: model matches snapshot; personal tags (two new tables, 7.4); legal documents and acceptances (two new tables, 6.7); three notification preference columns, on by default (6.6); idempotent registration key (two nullable columns, one filtered unique index); match expansions table and deferred-rating column (5.1); nullable CreatorId, one filtered index and nullable rating widened to float, four nullable outcome columns, two session close-time columns, two new resource tables, two nullable resource columns, four nullable game sheet columns, a nullable planned game (set null on delete), a nullable duration method, an off-by-default duration sharing preference, two rating counts and the experience publication and report tables, and the blocks, people/photo reports and suspension columns.");
             if (Environment.GetCommandLineArgs().Contains("--audit-only")) return;
         }
         // All SQL access derives from the same validated exclusive test connection.

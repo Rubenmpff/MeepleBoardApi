@@ -311,6 +311,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                 await _context.UserBlocks.Where(b => b.BlockerId == userId || b.BlockedId == userId).ExecuteDeleteAsync(cancellationToken);
 
                 // Personal links that only made sense with the person.
+                await _context.PersonalTags.Where(t => t.UserId == userId).ExecuteDeleteAsync(cancellationToken); // 7.4, with their links
                 await _context.UserGameLibraries.Where(l => l.UserId == userId).ExecuteDeleteAsync(cancellationToken);
                 await _context.Friendships.Where(f => f.UserAId == userId || f.UserBId == userId || f.InitiatorId == userId).ExecuteDeleteAsync(cancellationToken);
                 await _context.GameSessionPlayers.Where(p => p.UserId == userId && p.Status != GameSessionInviteStatus.Accepted).ExecuteDeleteAsync(cancellationToken);

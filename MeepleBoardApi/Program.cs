@@ -556,6 +556,7 @@ app.UseWhen(
 
 app.MapControllers();
 FriendRankingEndpoints.Map(app);
+PersonalTagEndpoints.Map(app);
 
 app.MapGet(
     "/",

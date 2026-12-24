@@ -69,6 +69,7 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 - **Preço:** vazio é desconhecido (`null`), zero é gratuito, até duas casas (`decimal(18,2)`). Não há moeda nem data de compra.
 - Remover apaga só a entrada da coleção, nunca o jogo nem as partidas.
 - O total da app soma o estado «Tenho»; o método de total da API soma todos os estados com preço (BL01, por decidir).
+- **Etiquetas pessoais** (7.4, `/users/me/tags` e `PUT /users/me/games/{gameId}/tags`): rótulos privados dos jogos da própria coleção (Tenho e Quero). Não são as etiquetas do diário das partidas. Só a própria pessoa as lê e altera; nenhuma outra rota as devolve (coleção pública ou de amigos, «quem tem», perfil, estatísticas, rankings). Até 30 por pessoa e 10 por jogo; nome de 1 a 30 caracteres, espaços aparados; não há duas com o mesmo nome sem contar maiúsculas nem acentos (409). Só etiquetas próprias e só jogos da própria coleção. Mudar o nome mantém os jogos; apagar uma etiqueta tira-a dos jogos, que ficam na coleção; remover um jogo da coleção tira-lhe as etiquetas. O filtro da app combina várias com «qualquer uma» (por omissão) ou «todas».
 
 ## 6. Partidas
 
@@ -203,7 +204,7 @@ As rotas `/friend-rankings` (`MeepleBoardApi/Rankings`) servem a API normal e o 
 
 A conta é **anonimizada** numa única transação (`UserRepository.AnonymizeAsync`).
 
-- **Apagado:** nome, email, telefone, palavra-passe, 2FA, tokens, acessos externos, token de push, fotografia de perfil, `LastActiveAt`; coleção, amizades e pedidos; convites não aceites; diário (avaliações, notas, etiquetas, fotografias, publicações); bloqueios feitos e recebidos.
+- **Apagado:** nome, email, telefone, palavra-passe, 2FA, tokens, acessos externos, token de push, fotografia de perfil, `LastActiveAt`; coleção e etiquetas pessoais, amizades e pedidos; convites não aceites; diário (avaliações, notas, etiquetas, fotografias, publicações); bloqueios feitos e recebidos.
 - **Fica:** uma linha técnica com o marcador `deleted:xxxxxxxx` (a app mostra «Conta eliminada»); o lugar e os resultados nas partidas, sessões aceites e campanhas; os dados estruturados das partidas partilhadas.
 - **Partidas partilhadas criadas pela pessoa:** perdem local, resumo, etiquetas e título de encontro; os outros continuam a gerir os seus dados; os dados comuns ficam só de leitura. Partidas sem outro participante ativo são apagadas.
 - **Sessões que organiza:** as agendadas ficam canceladas (push aos convidados, sem bloquear em caso de falha); a que decorre termina; todas ficam com nome neutro e sem local.

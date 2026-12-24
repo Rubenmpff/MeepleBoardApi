@@ -166,6 +166,8 @@ public static class AccountDeletionFixture {
             resourceReports = await db.GameResourceReports.AsNoTracking().Where(x => r.Reporters.Contains(x.UserId)).Select(x => new { x.Id, x.UserId, x.Reason, x.Comment, open = x.ResolvedAt == null }).ToListAsync(),
             resources = await db.GameResources.AsNoTracking().Where(x => r.Resources.Contains(x.Id)).Select(x => new { x.Id, x.Title, x.SuggestedById }).ToListAsync(),
             libraries = await db.UserGameLibraries.AsNoTracking().CountAsync(l => r.Users.Contains(l.UserId)),
+            personalTags = await db.PersonalTags.AsNoTracking().CountAsync(t => r.Users.Contains(t.UserId)),
+            personalTagLinks = await db.LibraryEntryTags.AsNoTracking().CountAsync(x => r.Users.Contains(x.Tag!.UserId)),
             friendships = await db.Friendships.AsNoTracking().CountAsync(f => r.Users.Contains(f.UserAId) || r.Users.Contains(f.UserBId)),
             photoFiles = r.Photos.Select(p => File.Exists(Path.Combine(dataPath, "photos", Path.GetFileNameWithoutExtension(p) + ".jpg"))).ToList(),
         }));

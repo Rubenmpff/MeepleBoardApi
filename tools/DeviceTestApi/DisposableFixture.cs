@@ -358,6 +358,7 @@ public static class DisposableFixture {
         // Rankings create no resource fixtures: their cleanup must not sweep another validation set's URLs.
         if (removeUnownedResourceFixtures) await db.GameResources.Where(r => r.Url.StartsWith(ResourcePrefix)).ExecuteDeleteAsync();
         await db.Friendships.Where(f => everyone.Contains(f.UserAId) || everyone.Contains(f.UserBId)).ExecuteDeleteAsync();
+        await db.PersonalTags.Where(t => everyone.Contains(t.UserId)).ExecuteDeleteAsync();
         await db.UserGameLibraries.Where(l => everyone.Contains(l.UserId)).ExecuteDeleteAsync();
         await db.RefreshTokens.Where(t => everyone.Contains(t.UserId)).ExecuteDeleteAsync();
         await db.EmailResendLogs.Where(l => everyone.Contains(l.UserId)).ExecuteDeleteAsync();
