@@ -132,6 +132,8 @@ GameSession NewSession(Guid organizer, params (Guid User, bool Accepted)[] playe
     var store = sessions.ToList();
     var repo = Fake.Of<IGameSessionRepository>((m, a) => m.Name switch {
         "GetListAsync" => Task.FromResult<IReadOnlyList<GameSession>>(store),
+        "GetMineAsync" => Task.FromResult<IReadOnlyList<GameSession>>(store.Where(x => x.OrganizerId == (Guid)a![0]! || x.Players.Any(p => p.UserId == (Guid)a![0]!)).ToList()),
+        "CountPlayedMatchesAsync" => Task.FromResult(new Dictionary<Guid, int>()),
         "GetByIdWithDetailsAsync" or "GetByIdWithPlayersForUpdateAsync" or "GetByIdForUpdateAsync" => Task.FromResult(store.FirstOrDefault(s => s.Id == (Guid)a![0]!)),
         "SaveChangesAsync" => Task.CompletedTask, _ => null });
     var links = Fake.Of<IGameSessionPlayerRepository>((m, a) => m.Name switch {

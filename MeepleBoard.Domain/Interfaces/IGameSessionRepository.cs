@@ -9,6 +9,10 @@ namespace MeepleBoard.Domain.Interfaces
     {
         // Lista leve para o ecrã de sessões (sem Includes pesados)
         Task<IReadOnlyList<GameSession>> GetListAsync(CancellationToken ct = default);
+        /// <summary>Sessions where the person organises or is invited, with each participant's account (S-LIST03).</summary>
+        Task<IReadOnlyList<GameSession>> GetMineAsync(Guid userId, CancellationToken ct = default);
+        /// <summary>Per session, the matches the person played in it, the same ones the detail shows (S-LIST02).</summary>
+        Task<Dictionary<Guid, int>> CountPlayedMatchesAsync(IReadOnlyCollection<Guid> sessionIds, Guid userId, CancellationToken ct = default);
 
         // Detalhe completo para /session/{id}
         Task<GameSession?> GetByIdWithDetailsAsync(Guid id, CancellationToken ct = default);

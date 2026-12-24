@@ -298,6 +298,9 @@ public static class Sessions {
 public class Repository(List<GameSession> sessions) : IGameSessionRepository {
     public int Saves;
     public Task<IReadOnlyList<GameSession>> GetListAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<GameSession>>(sessions);
+    public Task<IReadOnlyList<GameSession>> GetMineAsync(Guid userId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<GameSession>>(sessions.Where(s => s.OrganizerId == userId || s.Players.Any(p => p.UserId == userId)).ToList());
+    public Task<Dictionary<Guid, int>> CountPlayedMatchesAsync(IReadOnlyCollection<Guid> sessionIds, Guid userId, CancellationToken ct = default) =>
+        Task.FromResult(sessions.Where(s => sessionIds.Contains(s.Id)).ToDictionary(s => s.Id, s => s.Matches.Count(m => m.MatchPlayers.Any(p => p.UserId == userId))));
     public Task<GameSession?> GetByIdWithDetailsAsync(Guid id, CancellationToken ct = default) => Task.FromResult(sessions.FirstOrDefault(s => s.Id == id));
     public Task<GameSession?> GetByIdForUpdateAsync(Guid id, CancellationToken ct = default) => GetByIdWithDetailsAsync(id, ct);
     public Task<GameSession?> GetByIdWithPlayersForUpdateAsync(Guid id, CancellationToken ct = default) => GetByIdWithDetailsAsync(id, ct);

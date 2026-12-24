@@ -51,16 +51,19 @@ namespace MeepleBoard.Services.Implementations
             if (userId == Guid.Empty)
                 throw new ArgumentException("Utilizador inválido.");
 
-            var sessions = await _sessionRepository.GetListAsync();
-
             // Cancelled sessions stay in the history (SESS-CANCEL); the app shows them under «Terminadas».
-            var mine = sessions.Where(s => s.OrganizerId == userId || s.Players.Any(p => p.UserId == userId));
+            IEnumerable<GameSession> mine = await _sessionRepository.GetMineAsync(userId);
 
             // A pending invitation that a block made impossible to accept leaves the list; the session is unchanged.
             var blocked = (await _community.BlockedEitherWayAsync(userId)).ToHashSet();
             if (blocked.Count > 0) mine = mine.Where(s => InviteAvailable(s, userId, blocked)).ToList();
 
-            return _mapper.Map<IEnumerable<GameSessionDto>>(mine);
+            var list = mine.ToList();
+            var dtos = _mapper.Map<List<GameSessionDto>>(list);
+            // S-LIST02: the real count, zero included, of the matches the reader played in each session (as the detail).
+            var counts = await _sessionRepository.CountPlayedMatchesAsync(list.Select(x => x.Id).ToList(), userId);
+            foreach (var dto in dtos) dto.MatchCount = counts.GetValueOrDefault(dto.Id);
+            return dtos;
         }
 
         public async Task<GameSessionDto?> GetByIdAsync(Guid id, Guid userId, bool includeRelations = true)
@@ -74,6 +77,7 @@ namespace MeepleBoard.Services.Implementations
             var dto = _mapper.Map<GameSessionDto>(session);
             dto.InviteAvailable = InviteAvailable(session, userId, (await _community.BlockedEitherWayAsync(userId)).ToHashSet());
             dto.Matches = session.Matches.Where(m => m.MatchPlayers.Any(p => p.UserId == userId)).Select(m => _mapper.Map<MeepleBoard.Services.DTOs.MatchDto>(m)).ToList();
+            dto.MatchCount = dto.Matches.Count;
             return dto;
         }
 

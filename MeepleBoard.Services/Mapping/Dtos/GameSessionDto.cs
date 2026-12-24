@@ -64,7 +64,9 @@ public class GameSessionDto
     public List<MatchDto> Matches { get; set; } = new();
 
     public int PlayerCount => Players?.Count ?? 0;
-    public int MatchCount => Matches?.Count ?? 0;
+    private int? _matchCount;
+    /// <summary>Matches the reader played in this session (S-LIST02); the list counts them in SQL without loading them.</summary>
+    public int MatchCount { get => _matchCount ?? Matches?.Count ?? 0; set => _matchCount = value; }
 
     /// <summary>
     /// Número de aceitações além do organizer.

@@ -29,6 +29,31 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .ToListAsync(ct);
         }
 
+        public async Task<IReadOnlyList<GameSession>> GetMineAsync(Guid userId, CancellationToken ct = default)
+        {
+            // Filtered in SQL; the accounts give real names (anonymised ones keep their deleted: marker).
+            return await _context.GameSessions
+                .AsNoTracking()
+                .Where(s => s.OrganizerId == userId || s.Players.Any(p => p.UserId == userId))
+                .Include(s => s.Organizer)
+                .Include(s => s.Players).ThenInclude(p => p.User)
+                .Include(s => s.PlannedGame)
+                .AsSplitQuery()
+                .OrderByDescending(s => s.StartDate)
+                .ToListAsync(ct);
+        }
+
+        public async Task<Dictionary<Guid, int>> CountPlayedMatchesAsync(IReadOnlyCollection<Guid> sessionIds, Guid userId, CancellationToken ct = default)
+        {
+            if (sessionIds.Count == 0) return new Dictionary<Guid, int>();
+            return await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.GameSessionId != null && sessionIds.Contains(m.GameSessionId.Value) && m.MatchPlayers.Any(p => p.UserId == userId))
+                .GroupBy(m => m.GameSessionId!.Value)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        }
+
         /// <summary>
         /// ✅ Detalhe COMPLETO (para /session/{id}).
         /// </summary>

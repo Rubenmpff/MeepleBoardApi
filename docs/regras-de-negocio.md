@@ -147,7 +147,7 @@ Convenções: «amigo» é sempre uma amizade aceite. «Bloqueio» é um bloquei
 - **Sem confirmações:** chegado o prazo efetivo sem nenhum convidado aceite, o `SessionCleanupJob` (de hora a hora) apaga a sessão. O DeviceTests não corre este job.
 - **Jogo previsto** (opcional, `PlannedGameId`): só o organizador o muda, com a sessão agendada ou a decorrer. Não limita os jogos registados e não altera partidas, prazo nem horas.
 - **Leitura:** a lista devolve só as sessões do leitor; o detalhe exige pertença (convidados incluídos); as partidas da sessão só aparecem a quem nelas participou.
-- A lista não carrega as partidas: `MatchCount` vem a zero (S-LIST02). Nomes de participantes podem vir como desconhecidos na lista; o detalhe está correto.
+- **Lista** (`GET /session/mine`): filtrada em SQL pelas sessões do leitor, com o nome real de cada participante (uma conta eliminada mantém o marcador `deleted:`, que a app mostra como «Conta eliminada»). `MatchCount` é o número real, zero incluído, das partidas da sessão em que o leitor participou (as mesmas que o detalhe mostra), contado em SQL sem enviar as partidas.
 
 ## 9. Campanhas
 

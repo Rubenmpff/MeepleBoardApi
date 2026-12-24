@@ -415,6 +415,9 @@ public class Fixture
         var sessions = Stub.Create<IGameSessionRepository>((m, args) => m.Name switch {
             "GetByIdWithDetailsAsync" => Task.FromResult<GameSession?>(Session),
             "GetListAsync" => Task.FromResult<IReadOnlyList<GameSession>>([Session]),
+            // Membership is filtered in SQL by the real repository; the stub does the same.
+            "GetMineAsync" => Task.FromResult<IReadOnlyList<GameSession>>(new[] { Session }.Where(x => x.OrganizerId == (Guid)args![0]! || x.Players.Any(p => p.UserId == (Guid)args![0]!)).ToList()),
+            "CountPlayedMatchesAsync" => Task.FromResult(new Dictionary<Guid, int>()),
             _ => Default(m.ReturnType)
         });
         var games = Stub.Create<IGameRepository>((m, args) => m.Name == "GetByIdAsync" ? Task.FromResult<Game?>(Game) : Default(m.ReturnType));

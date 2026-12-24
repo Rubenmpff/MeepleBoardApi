@@ -94,7 +94,8 @@ namespace MeepleBoard.Services.Mapping.AutoMapper
                 .ForMember(d => d.PlannedGameImageUrl, opt => opt.MapFrom(s => s.PlannedGame != null && s.PlannedGame.ImageUrl != "" ? s.PlannedGame.ImageUrl : null))
                 .ForMember(d => d.Status, opt => opt.MapFrom(s => s.Status))
                 .ForMember(d => d.Players, opt => opt.MapFrom(s => s.Players))
-                .ForMember(d => d.Matches, opt => opt.MapFrom(s => s.Matches));
+                .ForMember(d => d.Matches, opt => opt.MapFrom(s => s.Matches))
+                .ForMember(d => d.MatchCount, opt => opt.Ignore());
         }
         // SQL datetime2 drops Kind; these session fields are stored in UTC.
         private static DateTime SessionUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
