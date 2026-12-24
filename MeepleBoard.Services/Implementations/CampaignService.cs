@@ -576,6 +576,8 @@ namespace MeepleBoard.Services.Implementations
                 IsSoloGame = cm.Match?.IsSoloGame ?? false,
                 DurationInMinutes = cm.Match?.DurationInMinutes,
                 Location = cm.Match?.Location,
+                // The entry belongs to the match, not to the campaign, so it counts however the match got here.
+                ViewerRated = cm.Match?.JournalEntries?.Any(e => e.UserId == viewerId && e.PersonalRating.HasValue) ?? false,
             })
             .OrderBy(cm => cm.SessionNumber)
             .ThenBy(cm => cm.MatchDate)

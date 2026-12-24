@@ -78,6 +78,8 @@ namespace MeepleBoard.Services.DTOs.Campaign
         public bool IsSoloGame { get; set; }
         public int? DurationInMinutes { get; set; }
         public string? Location { get; set; }
+        /// <summary>Whether the viewer already rated this match (zero counts), whenever it was rated — also before the match joined the campaign.</summary>
+        public bool ViewerRated { get; set; }
         public List<JournalEntryDto> JournalEntries { get; set; } = new();
     }
 
