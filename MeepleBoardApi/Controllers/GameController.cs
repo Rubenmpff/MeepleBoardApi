@@ -295,6 +295,32 @@ namespace MeepleBoardApi.Controllers
         }
 
         /// <summary>
+        /// FILT-TOTAL01: real total of /game/suggestions for the same query, filters and sort (the page does not change it).
+        /// </summary>
+        [HttpGet("suggestions/count")]
+        [ProducesResponseType(typeof(SuggestionTotalDto), 200)]
+        public async Task<IActionResult> CountSuggestions(
+            [FromQuery] string? query = null,
+            [FromQuery] bool? isExpansion = null,
+            [FromQuery] int? playerCount = null,
+            [FromQuery] double? minBggRating = null,
+            [FromQuery] string sort = "relevance",
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(query)) return Ok(new SuggestionTotalDto(0));
+            try
+            {
+                return Ok(new SuggestionTotalDto(await _gameService.CountSuggestionsAsync(query!, isExpansion, playerCount, minBggRating, sort, ct)));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return new EmptyResult();
+            }
+        }
+
+        public sealed record SuggestionTotalDto(int Total);
+
+        /// <summary>
         /// Pesquisa apenas expansões.
         ///
         /// A pesquisa normal usa Games locais + GameSearchCatalog.

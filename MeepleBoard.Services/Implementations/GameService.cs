@@ -493,6 +493,30 @@ namespace MeepleBoard.Services.Implementations
         }
 
 
+        public async Task<int> CountSuggestionsAsync(
+            string query,
+            bool? isExpansion = null,
+            int? playerCount = null,
+            double? minBggRating = null,
+            string sort = "relevance",
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(query)) return 0;
+            var normalizedQuery = NormalizeSearchText(query);
+            if (string.IsNullOrWhiteSpace(normalizedQuery)) return 0;
+            var safePlayerCount = NormalizePlayerCountFilter(playerCount);
+            var safeMinBggRating = NormalizeMinimumBggRatingFilter(minBggRating);
+            // One character searches only local games (the same pool, filters and relevance cut as the pages); longer ones the catalog.
+            if (normalizedQuery.Length < 2)
+            {
+                var local = await SearchLocalGamesAsync(query.Trim(), isExpansion, 0, 100, ct);
+                return FilterSortAndPageLocalSuggestions(local.Where(g => g.BGGId.HasValue).Select(MapLocalGameToSuggestion),
+                    normalizedQuery, 0, 100, isExpansion, safePlayerCount, safeMinBggRating, NormalizeSearchSort(sort)).Count;
+            }
+            return await _gameSearchCatalogService.CountAsync(query.Trim(), isExpansion, safePlayerCount, safeMinBggRating, ct);
+        }
+
+
         public async Task<List<GameSuggestionDto>> SearchExpansionSuggestionsAsync(
             string query,
             int offset = 0,

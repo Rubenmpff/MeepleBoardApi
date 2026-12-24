@@ -6,6 +6,8 @@ namespace MeepleBoard.Services.Calculators;
 public static class StatisticsCalculator
 {
     public static readonly string[] Modes = ["COMPETITIVE", "SOLO", "COOPERATIVE", "UNKNOWN"];
+    /// <summary>Where a match was played: in a session, in a campaign (a campaign match in a session is both), or in neither.</summary>
+    public static readonly string[] Origins = ["session", "campaign", "free"];
     public static string Mode(StatisticsRow row) => row.GameMode is "COMPETITIVE" or "SOLO" or "COOPERATIVE" ? row.GameMode : "UNKNOWN";
     // Preserve legacy evidence, without promoting WinnerId/IsWinner/catalogue guesses into outcomes.
     public static string? Outcome(StatisticsRow row) => row.Result is "Win" or "Loss" or "Draw" && row.Outcome is "Win" or "Loss" or "Draw" ? row.Outcome : null;
@@ -37,7 +39,7 @@ public static class StatisticsCalculator
             Results(rows), Modes.Select(m => { var group = rows.Where(r => Mode(r) == m).ToList(); return new StatisticsMode(m, group.Count, Results(group)); }).ToList(),
             query.EndExclusive.DayNumber - query.Start.DayNumber > 62 ? "month" : "day",
             Evolution(rows, query, zone),
-            Games(rows), Games(available));
+            Games(rows), Games(available)) { Origin = query.Origin };
     }
     public static List<StatisticsBucket> Evolution(IReadOnlyList<StatisticsRow> rows, StatisticsQuery query, TimeZoneInfo zone)
     {
@@ -65,6 +67,7 @@ public static class StatisticsCalculator
             throw new ArgumentException("Indica um intervalo válido até dez anos, com fim exclusivo posterior ao início.");
         if (query.GameId == Guid.Empty) throw new ArgumentException("Identificador de jogo inválido.");
         if (query.Mode != null && !Modes.Contains(query.Mode)) throw new ArgumentException("Modo inválido.");
+        if (query.Origin != null && !Origins.Contains(query.Origin)) throw new ArgumentException("Origem inválida.");
         TimeZoneInfo zone;
         try { zone = TimeZoneInfo.FindSystemTimeZoneById(query.TimeZone); }
         catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException) { throw new ArgumentException("Fuso horário inválido."); }

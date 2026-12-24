@@ -30,6 +30,12 @@ public static class DisposableFixture {
     const string MatchRecordsPrefix = ResourcePrefix + "match-records/";
     public sealed record Recorded(Guid Id, string Label, DateTime CreatedAt, bool Keep = false);
 
+    const int CatalogSearchFirst = 980_000_000, CatalogSearchLast = 980_099_999;
+    static async Task<int> RemoveCatalogSearch(MeepleBoardDbContext db) {
+        await db.GameSearchTokens.Where(t => t.BggId >= CatalogSearchFirst && t.BggId <= CatalogSearchLast).ExecuteDeleteAsync();
+        return await db.GameSearchCatalog.Where(g => g.BggId >= CatalogSearchFirst && g.BggId <= CatalogSearchLast).ExecuteDeleteAsync();
+    }
+
     static string Password() => "aA1!" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
 
     public static void Map(WebApplication app, string dataPath) {
@@ -249,6 +255,26 @@ public static class DisposableFixture {
             return Results.Ok(new { game = new { id = game.Id, name = game.Name }, first = first.Id, second = second.Id, other = new { id = other.Id, name = other.Name }, foreign = foreign.Id,
                 timed = new[] { new { id = shortGame.Id, name = shortGame.Name, minPlayTime = shortGame.MinPlayTime, maxPlayTime = shortGame.MaxPlayTime }, new { id = longGame.Id, name = longGame.Name, minPlayTime = longGame.MinPlayTime, maxPlayTime = longGame.MaxPlayTime } } });
         });
+
+        // FILT-TOTAL01: disposable catalogue rows for the search total. Reserved BggIds (980000000+, far above BGG's), a
+        // unique name prefix per run, word tokens like the real index; leftovers of an interrupted run are removed first.
+        group.MapPost("/catalog-search", async (MatchRecordsPeople r, MeepleBoardDbContext db) => {
+            if ((await Read()).All(p => p.Id != r.Author)) return Results.BadRequest(new { message = "Only disposable people." });
+            await RemoveCatalogSearch(db);
+            var prefix = "zdt" + Guid.NewGuid().ToString("N")[..8];
+            for (var i = 0; i < 130; i++) {
+                var bgg = CatalogSearchFirst + i;
+                var name = $"{prefix} Catálogo Descartável {i}";
+                db.GameSearchCatalog.Add(new GameSearchCatalog(bgg, name, $"{prefix} catalogo descartavel {i}", 2000 + i % 25, null,
+                    isExpansion: i % 3 == 0, minPlayers: i % 7 == 0 ? null : 1 + i % 3, maxPlayers: i % 7 == 0 ? null : 2 + i % 5,
+                    isCooperative: i % 4 == 0, supportsCampaign: false, averageRating: i % 11 == 0 ? null : 5 + i % 40 / 10.0, ratingsCount: i * 7, bggRank: null));
+                var words = new[] { prefix, "catalogo", "descartavel", i.ToString() };
+                for (short position = 1; position < words.Length; position++) db.GameSearchTokens.Add(new GameSearchToken(bgg, words[position], position));
+            }
+            await db.SaveChangesAsync();
+            return Results.Ok(new { prefix, rows = 130 });
+        });
+        group.MapDelete("/catalog-search", async (MeepleBoardDbContext db) => Results.Ok(new { removed = await RemoveCatalogSearch(db) }));
 
         // A match as older versions stored it: rating and tags on the match itself, no diary entries. With or without a
         // known author (CreatorId), between disposable people only.

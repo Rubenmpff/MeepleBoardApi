@@ -190,43 +190,7 @@ namespace MeepleBoard.Infra.Data.Repositories
              *   dentro do mesmo CTE;
              * - título tem prioridade sobre token (MatchType 2 > 1).
              */
-            var sql = $"""
-                SET NOCOUNT ON;
-
-                CREATE TABLE #SearchMatches
-                (
-                    [BggId] INT NOT NULL PRIMARY KEY,
-                    [MatchType] TINYINT NOT NULL
-                );
-
-                INSERT INTO #SearchMatches
-                (
-                    [BggId],
-                    [MatchType]
-                )
-                SELECT
-                    c.[BggId],
-                    CAST(2 AS tinyint)
-                FROM [dbo].[GameSearchCatalog] AS c
-                WHERE c.[NormalizedName] LIKE @titlePrefix ESCAPE '\';
-
-                INSERT INTO #SearchMatches
-                (
-                    [BggId],
-                    [MatchType]
-                )
-                SELECT DISTINCT
-                    t.[BggId],
-                    CAST(1 AS tinyint)
-                FROM [dbo].[GameSearchToken] AS t
-                WHERE t.[Token] LIKE @tokenPrefix ESCAPE '\'
-                  AND NOT EXISTS
-                  (
-                      SELECT 1
-                      FROM #SearchMatches AS existing
-                      WHERE existing.[BggId] = t.[BggId]
-                  );
-
+            var sql = CandidatesSql + """
                 SELECT
                     g.[Id],
                     g.[AverageRating],
@@ -245,44 +209,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                     g.[SupportsCampaign],
                     g.[ThumbnailUrl],
                     g.[YearPublished]
-                FROM #SearchMatches AS m
-                INNER JOIN [dbo].[GameSearchCatalog] AS g
-                    ON g.[BggId] = m.[BggId]
-                WHERE
-                    (
-                        @isExpansion IS NULL
-                        OR g.[IsExpansion] = @isExpansion
-                    )
-                    AND
-                    (
-                        @playerCount IS NULL
-                        OR @playerCount <= 0
-                        OR
-                        (
-                            @playerCount = 5
-                            AND g.[MinPlayers] IS NOT NULL
-                            AND g.[MaxPlayers] IS NOT NULL
-                            AND g.[MaxPlayers] >= 5
-                        )
-                        OR
-                        (
-                            @playerCount <> 5
-                            AND @playerCount > 0
-                            AND g.[MinPlayers] IS NOT NULL
-                            AND g.[MaxPlayers] IS NOT NULL
-                            AND g.[MinPlayers] <= @playerCount
-                            AND g.[MaxPlayers] >= @playerCount
-                        )
-                    )
-                    AND
-                    (
-                        @minBggRating IS NULL
-                        OR
-                        (
-                            g.[AverageRating] IS NOT NULL
-                            AND g.[AverageRating] >= @minBggRating
-                        )
-                    )
+                """ + FilteredMatchesSql + $"""
                 ORDER BY
                     {orderBy}
                 OFFSET @offset ROWS
@@ -290,73 +217,10 @@ namespace MeepleBoard.Infra.Data.Repositories
                 OPTION (RECOMPILE);
                 """;
 
-            var parameters = new[]
-            {
-                new SqlParameter(
-                    "@titlePrefix",
-                    SqlDbType.NVarChar,
-                    MaximumNameLength + 1)
-                {
-                    Value = titlePrefix
-                },
-
-                new SqlParameter(
-                    "@tokenPrefix",
-                    SqlDbType.NVarChar,
-                    MaximumTokenLength + 1)
-                {
-                    Value = tokenPrefix
-                },
-
-                new SqlParameter(
-                    "@searchTerm",
-                    SqlDbType.NVarChar,
-                    MaximumNameLength)
-                {
-                    Value = searchTerm
-                },
-
-                new SqlParameter(
-                    "@isExpansion",
-                    SqlDbType.Bit)
-                {
-                    Value = isExpansion.HasValue
-                        ? isExpansion.Value
-                        : DBNull.Value
-                },
-
-                new SqlParameter(
-                    "@playerCount",
-                    SqlDbType.Int)
-                {
-                    Value = playerCount.HasValue
-                        ? playerCount.Value
-                        : DBNull.Value
-                },
-
-                new SqlParameter(
-                    "@minBggRating",
-                    SqlDbType.Float)
-                {
-                    Value = minBggRating.HasValue
-                        ? minBggRating.Value
-                        : DBNull.Value
-                },
-
-                new SqlParameter(
-                    "@offset",
-                    SqlDbType.Int)
-                {
-                    Value = safeOffset
-                },
-
-                new SqlParameter(
-                    "@limit",
-                    SqlDbType.Int)
-                {
-                    Value = safeLimit
-                }
-            };
+            var parameters = SearchParameters(searchTerm, isExpansion, playerCount, minBggRating)
+                .Append(new SqlParameter("@offset", SqlDbType.Int) { Value = safeOffset })
+                .Append(new SqlParameter("@limit", SqlDbType.Int) { Value = safeLimit })
+                .ToArray();
 
             try
             {
@@ -407,6 +271,175 @@ namespace MeepleBoard.Infra.Data.Repositories
             }
         }
 
+
+        /// <summary>Candidates for a search term: names first (MatchType 2), then word starts (1), without duplicates.</summary>
+        private const string CandidatesSql = """
+                SET NOCOUNT ON;
+
+                CREATE TABLE #SearchMatches
+                (
+                    [BggId] INT NOT NULL PRIMARY KEY,
+                    [MatchType] TINYINT NOT NULL
+                );
+
+                INSERT INTO #SearchMatches
+                (
+                    [BggId],
+                    [MatchType]
+                )
+                SELECT
+                    c.[BggId],
+                    CAST(2 AS tinyint)
+                FROM [dbo].[GameSearchCatalog] AS c
+                WHERE c.[NormalizedName] LIKE @titlePrefix ESCAPE '\';
+
+                INSERT INTO #SearchMatches
+                (
+                    [BggId],
+                    [MatchType]
+                )
+                SELECT DISTINCT
+                    t.[BggId],
+                    CAST(1 AS tinyint)
+                FROM [dbo].[GameSearchToken] AS t
+                WHERE t.[Token] LIKE @tokenPrefix ESCAPE '\'
+                  AND NOT EXISTS
+                  (
+                      SELECT 1
+                      FROM #SearchMatches AS existing
+                      WHERE existing.[BggId] = t.[BggId]
+                  );
+
+                """;
+
+        /// <summary>The same filters for the page and for the total (FILT-TOTAL01).</summary>
+        private const string FilteredMatchesSql = """
+                FROM #SearchMatches AS m
+                INNER JOIN [dbo].[GameSearchCatalog] AS g
+                    ON g.[BggId] = m.[BggId]
+                WHERE
+                    (
+                        @isExpansion IS NULL
+                        OR g.[IsExpansion] = @isExpansion
+                    )
+                    AND
+                    (
+                        @playerCount IS NULL
+                        OR @playerCount <= 0
+                        OR
+                        (
+                            @playerCount = 5
+                            AND g.[MinPlayers] IS NOT NULL
+                            AND g.[MaxPlayers] IS NOT NULL
+                            AND g.[MaxPlayers] >= 5
+                        )
+                        OR
+                        (
+                            @playerCount <> 5
+                            AND @playerCount > 0
+                            AND g.[MinPlayers] IS NOT NULL
+                            AND g.[MaxPlayers] IS NOT NULL
+                            AND g.[MinPlayers] <= @playerCount
+                            AND g.[MaxPlayers] >= @playerCount
+                        )
+                    )
+                    AND
+                    (
+                        @minBggRating IS NULL
+                        OR
+                        (
+                            g.[AverageRating] IS NOT NULL
+                            AND g.[AverageRating] >= @minBggRating
+                        )
+                    )
+                """;
+
+        private static IEnumerable<SqlParameter> SearchParameters(string searchTerm, bool? isExpansion, int? playerCount, double? minBggRating)
+        {
+            var titlePrefix = EscapeLikePattern(searchTerm) + "%";
+            var tokenPrefix = EscapeLikePattern(searchTerm) + "%";
+            return new[]
+            {
+                new SqlParameter(
+                    "@titlePrefix",
+                    SqlDbType.NVarChar,
+                    MaximumNameLength + 1)
+                {
+                    Value = titlePrefix
+                },
+
+                new SqlParameter(
+                    "@tokenPrefix",
+                    SqlDbType.NVarChar,
+                    MaximumTokenLength + 1)
+                {
+                    Value = tokenPrefix
+                },
+
+                new SqlParameter(
+                    "@searchTerm",
+                    SqlDbType.NVarChar,
+                    MaximumNameLength)
+                {
+                    Value = searchTerm
+                },
+
+                new SqlParameter(
+                    "@isExpansion",
+                    SqlDbType.Bit)
+                {
+                    Value = isExpansion.HasValue
+                        ? isExpansion.Value
+                        : DBNull.Value
+                },
+
+                new SqlParameter(
+                    "@playerCount",
+                    SqlDbType.Int)
+                {
+                    Value = playerCount.HasValue
+                        ? playerCount.Value
+                        : DBNull.Value
+                },
+
+                new SqlParameter(
+                    "@minBggRating",
+                    SqlDbType.Float)
+                {
+                    Value = minBggRating.HasValue
+                        ? minBggRating.Value
+                        : DBNull.Value
+                }
+            };
+        }
+
+        /// <summary>
+        /// FILT-TOTAL01: how many catalog games the search finds with the same candidates and filters as SearchAsync.
+        /// </summary>
+        public async Task<int> CountAsync(
+            string normalizedQuery,
+            bool? isExpansion = null,
+            int? playerCount = null,
+            double? minBggRating = null,
+            CancellationToken cancellationToken = default)
+        {
+            var searchTerm = normalizedQuery?.Trim() ?? "";
+            if (searchTerm.Length < 2 || searchTerm.Length > MaximumNameLength) return 0;
+            var sql = CandidatesSql + "SELECT COUNT(*) AS [Value]\n" + FilteredMatchesSql + "OPTION (RECOMPILE);";
+            try
+            {
+                var rows = await _context.Database
+                    .SqlQueryRaw<int>(sql, SearchParameters(searchTerm, isExpansion, playerCount, minBggRating).ToArray<object>())
+                    .ToListAsync(cancellationToken);
+                return rows.Count == 0 ? 0 : rows[0];
+            }
+            catch (SqlException ex)
+                when (cancellationToken.IsCancellationRequested &&
+                      ex.Message.Contains("Operation cancelled by user", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new OperationCanceledException("A contagem foi cancelada porque o pedido deixou de ser atual.", ex, cancellationToken);
+            }
+        }
 
         private async Task LogSearchDiagnosticsAsync(
             string titlePrefix,

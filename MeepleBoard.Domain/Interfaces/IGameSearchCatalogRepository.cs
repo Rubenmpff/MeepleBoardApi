@@ -22,6 +22,14 @@ namespace MeepleBoard.Domain.Interfaces
             string sort = "relevance",
             CancellationToken cancellationToken = default);
 
+        /// <summary>FILT-TOTAL01: total found by SearchAsync with the same term and filters, ignoring sort and page.</summary>
+        Task<int> CountAsync(
+            string normalizedQuery,
+            bool? isExpansion = null,
+            int? playerCount = null,
+            double? minBggRating = null,
+            CancellationToken cancellationToken = default);
+
         /// <summary>
         /// Obtém candidatos prioritários para enriquecimento através do BGG /thing.
         ///

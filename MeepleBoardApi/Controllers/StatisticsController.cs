@@ -35,8 +35,8 @@ public sealed class StatisticsController(IStatisticsService service) : Controlle
         catch (ArgumentException e) { return BadRequest(new { message = this.Of(e) }); }
     }
     [HttpGet("year")]
-    public async Task<IActionResult> Year([FromQuery] int year, [FromQuery] string timeZone = "UTC", [FromQuery] Guid? gameId = null, [FromQuery] string? mode = null, CancellationToken ct = default) {
-        try { return Ok(await service.Year(User.GetUserId(), year, timeZone, gameId, mode, ct)); }
+    public async Task<IActionResult> Year([FromQuery] int year, [FromQuery] string timeZone = "UTC", [FromQuery] Guid? gameId = null, [FromQuery] string? mode = null, [FromQuery] string? origin = null, CancellationToken ct = default) {
+        try { return Ok(await service.Year(User.GetUserId(), year, timeZone, gameId, mode, origin, ct)); }
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (ArgumentException e) { return BadRequest(new { message = this.Of(e) }); }
     }

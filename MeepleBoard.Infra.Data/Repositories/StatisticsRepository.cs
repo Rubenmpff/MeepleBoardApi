@@ -1,3 +1,4 @@
+using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Enums;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Infra.Data.Context;
@@ -7,18 +8,25 @@ namespace MeepleBoard.Infra.Data.Repositories
 {
     public class StatisticsRepository(MeepleBoardDbContext db) : IStatisticsRepository
     {
+        // FILT-MATCH01, in SQL: a campaign match played in a session is in both; «free» is in neither.
+        static IQueryable<MatchPlayer> InOrigin(IQueryable<MatchPlayer> q, string? origin) => origin switch {
+            "session" => q.Where(p => p.Match!.GameSessionId != null),
+            "campaign" => q.Where(p => p.Match!.CampaignMatches.Any()),
+            "free" => q.Where(p => p.Match!.GameSessionId == null && !p.Match.CampaignMatches.Any()),
+            _ => q };
+
         // The person's matches under the filter, as a subquery of the other reads.
         IQueryable<Guid> OwnMatches(StatisticsMatchFilter f)
         {
             var known = f.KnownModes.ToArray();
-            return db.MatchPlayers.Where(p => p.UserId == f.UserId && p.Match!.MatchDate >= f.StartUtc && p.Match.MatchDate < f.EndUtc
+            return InOrigin(db.MatchPlayers.Where(p => p.UserId == f.UserId && p.Match!.MatchDate >= f.StartUtc && p.Match.MatchDate < f.EndUtc
                 && (!f.GameId.HasValue || p.Match.GameId == f.GameId)
-                && (f.Mode == null || (f.Mode == "UNKNOWN" ? p.Match.GameMode == null || !known.Contains(p.Match.GameMode) : p.Match.GameMode == f.Mode)))
+                && (f.Mode == null || (f.Mode == "UNKNOWN" ? p.Match.GameMode == null || !known.Contains(p.Match.GameMode) : p.Match.GameMode == f.Mode))), f.Origin)
                 .Select(p => p.MatchId);
         }
 
-        public async Task<IReadOnlyList<StatisticsRow>> GetPlayedRowsAsync(Guid userId, DateTime startUtc, DateTime endUtc, CancellationToken ct = default)
-            => await db.MatchPlayers.AsNoTracking().Where(p => p.UserId == userId && p.Match!.MatchDate >= startUtc && p.Match.MatchDate < endUtc)
+        public async Task<IReadOnlyList<StatisticsRow>> GetPlayedRowsAsync(Guid userId, DateTime startUtc, DateTime endUtc, string? origin, CancellationToken ct = default)
+            => await InOrigin(db.MatchPlayers.AsNoTracking().Where(p => p.UserId == userId && p.Match!.MatchDate >= startUtc && p.Match.MatchDate < endUtc), origin)
                 .Select(p => new StatisticsRow(p.MatchId, p.Match!.GameId, p.Match.Game!.Name, p.Match.Game.ImageUrl, p.Match.MatchDate,
                     p.Match.GameMode, p.Match.Result, p.Outcome, p.Match.DurationInMinutes, p.Score,
                     p.Match.JournalEntries.Where(e => e.UserId == userId).Select(e => e.PersonalRating).FirstOrDefault(),
@@ -71,10 +79,10 @@ namespace MeepleBoard.Infra.Data.Repositories
                     && (!gameId.HasValue || l.GameId == gameId))
                 .Select(l => new LibraryEntryProjection(l.Id, l.GameId, l.Game!.Name, l.Game.ImageUrl, l.Status, l.PricePaid, l.AddedAt)).ToListAsync(ct);
 
-        public async Task<IReadOnlyList<Guid>> GetGameIdsPlayedInModeAsync(Guid userId, string mode, IReadOnlyList<string> knownModes, CancellationToken ct = default)
+        public async Task<IReadOnlyList<Guid>> GetGameIdsPlayedInAsync(Guid userId, string? mode, string? origin, IReadOnlyList<string> knownModes, CancellationToken ct = default)
         {
             var known = knownModes.ToArray();
-            return await db.MatchPlayers.Where(p => p.UserId == userId && (mode == "UNKNOWN" ? p.Match!.GameMode == null || !known.Contains(p.Match.GameMode) : p.Match!.GameMode == mode))
+            return await InOrigin(db.MatchPlayers.Where(p => p.UserId == userId && (mode == null || (mode == "UNKNOWN" ? p.Match!.GameMode == null || !known.Contains(p.Match.GameMode) : p.Match!.GameMode == mode))), origin)
                 .Select(p => p.Match!.GameId).Distinct().ToListAsync(ct);
         }
     }

@@ -201,6 +201,24 @@ namespace MeepleBoard.Services.Implementations
             }
         }
 
+        public async Task<int> CountAsync(
+            string query,
+            bool? isExpansion = null,
+            int? playerCount = null,
+            double? minBggRating = null,
+            CancellationToken cancellationToken = default)
+        {
+            var normalizedQuery = NormalizeSearchText(query ?? "");
+            if (string.IsNullOrWhiteSpace(normalizedQuery)) return 0;
+            var normalizedPlayerCount = NormalizePlayerCount(playerCount);
+            var normalizedMinimumRating = NormalizeMinimumRating(minBggRating);
+            var cacheKey = "count|" + BuildSearchCacheKey(normalizedQuery, 0, 0, isExpansion, normalizedPlayerCount, normalizedMinimumRating, "count");
+            if (_cache.TryGetValue(cacheKey, out int cached)) return cached;
+            var total = await _catalogRepository.CountAsync(normalizedQuery, isExpansion, normalizedPlayerCount, normalizedMinimumRating, cancellationToken);
+            _cache.Set(cacheKey, total, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = SearchCacheDuration, Priority = CacheItemPriority.Normal });
+            return total;
+        }
+
         private async Task<List<GameSuggestionDto>> ExecuteSearchAndCacheAsync(
             string cacheKey,
             string normalizedQuery,

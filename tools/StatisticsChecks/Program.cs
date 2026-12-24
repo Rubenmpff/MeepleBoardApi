@@ -47,6 +47,8 @@ var nearMidnight=rows[0] with{MatchDate=new(2024,6,30,23,30,0,DateTimeKind.Utc)}
 Check(StatisticsCalculator.LocalDate(nearMidnight,TimeZoneInfo.FindSystemTimeZoneById("Europe/Lisbon"))==new DateOnly(2024,7,1),"local date buckets cross UTC midnight");
 Reject(()=>StatisticsCalculator.Validate(new(){Start=query.Start,EndExclusive=query.Start}),"reversed/empty interval rejected");
 Reject(()=>StatisticsCalculator.Validate(new(){Start=query.Start,EndExclusive=query.EndExclusive,TimeZone="Invalid/Zone"}),"invalid time zone rejected");
+Reject(()=>StatisticsCalculator.Validate(new(){Start=query.Start,EndExclusive=query.EndExclusive,Origin="tournament"}),"unknown match origin rejected");
+foreach(var origin in StatisticsCalculator.Origins)StatisticsCalculator.Validate(new(){Start=query.Start,EndExclusive=query.EndExclusive,Origin=origin});Console.WriteLine("PASS session, campaign and free origins accepted");
 Reject(()=>StatisticsCalculator.Validate(new(){Start=query.Start,EndExclusive=query.EndExclusive,Mode="CATALOGUE_GUESS"}),"invalid mode rejected");
 Reject(()=>StatisticsCalculator.MatchesMetric(rows[0],"invalid"),"invalid metric rejected");
 Console.WriteLine("Statistics deterministic checks complete; no database access.");

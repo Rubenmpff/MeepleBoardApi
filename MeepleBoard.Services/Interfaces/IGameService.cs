@@ -91,6 +91,15 @@ public interface IGameService
         string sort = "relevance",
         CancellationToken ct = default);
 
+    /// <summary>FILT-TOTAL01: total of SearchSuggestionsAsync for the same query and filters (the page does not change it; sort only for one-character local searches).</summary>
+    Task<int> CountSuggestionsAsync(
+        string query,
+        bool? isExpansion = null,
+        int? playerCount = null,
+        double? minBggRating = null,
+        string sort = "relevance",
+        CancellationToken ct = default);
+
     Task<List<GameSuggestionDto>> SearchExpansionSuggestionsAsync(
         string query,
         int offset = 0,

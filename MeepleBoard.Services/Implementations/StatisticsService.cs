@@ -16,7 +16,7 @@ public sealed class StatisticsService(IStatisticsRepository statistics) : IStati
         if (userId == Guid.Empty) throw new UnauthorizedAccessException();
         var (zone, start, end) = StatisticsCalculator.Validate(query);
         // SQL selects only this participant and this person's diary; no friend IDs, names, notes or prices.
-        var rows = await statistics.GetPlayedRowsAsync(userId, start, end, ct);
+        var rows = await statistics.GetPlayedRowsAsync(userId, start, end, query.Origin, ct);
         return (rows.Where(r => query.Mode == null || StatisticsCalculator.Mode(r) == query.Mode).DistinctBy(r => r.MatchId).ToList(), zone);
     }
     public async Task<StatisticsSummary> Summary(Guid userId, StatisticsQuery query, CancellationToken ct)
@@ -44,7 +44,7 @@ public sealed class StatisticsService(IStatisticsRepository statistics) : IStati
 
  private static StatisticsMatchFilter Filter(Guid userId, StatisticsQuery query) {
   var (_, start, end) = StatisticsCalculator.Validate(query);
-  return new(userId, start, end, query.GameId, query.Mode, KnownModes);
+  return new(userId, start, end, query.GameId, query.Mode, KnownModes, query.Origin);
  }
  /// <summary>The three explicit modes; anything else is «UNKNOWN».</summary>
  private static readonly string[] KnownModes = StatisticsCalculator.Modes.Take(3).ToArray();
@@ -119,14 +119,15 @@ public sealed class StatisticsService(IStatisticsRepository statistics) : IStati
   }).ToList();
   var (_, start, end) = StatisticsCalculator.Validate(query);
   var libraries = await statistics.GetLibraryAddedAsync(userId, start, end, query.GameId, ct);
-  var modeGames = query.Mode == null ? null : (await statistics.GetGameIdsPlayedInModeAsync(userId, query.Mode, KnownModes, ct)).ToHashSet();
+  // With a mode or origin, the collection keeps the games played that way (any date), as the mode always did.
+  var modeGames = query.Mode == null && query.Origin == null ? null : (await statistics.GetGameIdsPlayedInAsync(userId, query.Mode, query.Origin, KnownModes, ct)).ToHashSet();
   var collection = libraries.Where(l => modeGames == null || modeGames.Contains(l.GameId)).Select(l => new LibraryStatistic(l.Id, l.GameId, l.Name, l.ImageUrl,
    l.Status.ToString(), l.PricePaid, DateTime.SpecifyKind(l.AddedAt, DateTimeKind.Utc), first.ContainsKey(l.GameId), rows.Count(r => r.GameId == l.GameId))).ToList();
   return new(games, ratingBuckets, collection);
  }
- public async Task<YearReport> Year(Guid userId, int year, string timeZone, Guid? gameId, string? mode, CancellationToken ct) {
+ public async Task<YearReport> Year(Guid userId, int year, string timeZone, Guid? gameId, string? mode, string? origin, CancellationToken ct) {
   if (year is < 1900 or > 9998) throw new ArgumentException("Ano inválido.");
-  var query = new StatisticsQuery { Start = new(year, 1, 1), EndExclusive = new(year + 1, 1, 1), TimeZone = timeZone, GameId = gameId, Mode = mode };
+  var query = new StatisticsQuery { Start = new(year, 1, 1), EndExclusive = new(year + 1, 1, 1), TimeZone = timeZone, GameId = gameId, Mode = mode, Origin = origin };
   var summary = await Summary(userId, query, ct); var explore = await Explore(userId, query, ct); var companions = (await Companions(userId, query, ct)).Where(c => c.Matches > 0).ToList();
   var (_, start, end) = StatisticsCalculator.Validate(query);
   var games = summary.Games;

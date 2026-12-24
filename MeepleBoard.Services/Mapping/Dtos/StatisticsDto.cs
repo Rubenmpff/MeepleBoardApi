@@ -7,6 +7,8 @@ public sealed class StatisticsQuery
     public string TimeZone { get; set; } = "UTC";
     public Guid? GameId { get; set; }
     public string? Mode { get; set; }
+    /// <summary>FILT-MATCH01: «session», «campaign» or «free» (neither); null is every match.</summary>
+    public string? Origin { get; set; }
 }
 public sealed class StatisticsMatchesQuery : StatisticsQueryBase
 {
@@ -26,7 +28,8 @@ public class StatisticsQueryBase
     public string TimeZone { get; set; } = "UTC";
     public Guid? GameId { get; set; }
     public string? Mode { get; set; }
-    public StatisticsQuery ToQuery() => new() { Start = Start, EndExclusive = EndExclusive, TimeZone = TimeZone, GameId = GameId, Mode = Mode };
+    public string? Origin { get; set; }
+    public StatisticsQuery ToQuery() => new() { Start = Start, EndExclusive = EndExclusive, TimeZone = TimeZone, GameId = GameId, Mode = Mode, Origin = Origin };
 }
 public sealed record StatisticsResults(int Wins, int Losses, int Draws, int Known, int WithoutResult, int Legacy, double? WinRate);
 public sealed record StatisticsMode(string Mode, int Matches, StatisticsResults Results);
@@ -36,7 +39,11 @@ public sealed record StatisticsSummary(DateOnly Start, DateOnly EndExclusive, st
     int Matches, int DistinctGames, long? RecordedMinutes, int MatchesWithDuration, int MatchesWithoutDuration,
     double? AveragePersonalRating, int RatedMatches, StatisticsResults Results, IReadOnlyList<StatisticsMode> Modes,
     string BucketUnit, IReadOnlyList<StatisticsBucket> Evolution, IReadOnlyList<StatisticsGame> Games,
-    IReadOnlyList<StatisticsGame> GameOptions);
+    IReadOnlyList<StatisticsGame> GameOptions)
+{
+    /// <summary>The origin filter these figures cover (FILT-MATCH01); null is every match.</summary>
+    public string? Origin { get; init; }
+}
 public sealed record StatisticsMatch(Guid Id, Guid GameId, string GameName, string? GameImageUrl, DateTime MatchDate,
     string GameMode, string? Outcome, string ResultSource, int? DurationInMinutes, int? Score, double? PersonalRating, int? FriendScore = null, string? FriendOutcome = null,
     bool SharedWin = false, bool RatingPending = false, bool DurationPending = false);

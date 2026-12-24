@@ -65,6 +65,14 @@ namespace MeepleBoard.Services.Interfaces
             string sort = "relevance",
             CancellationToken cancellationToken = default);
 
+        /// <summary>FILT-TOTAL01: how many results SearchAsync finds for the same term and filters (cached like the pages).</summary>
+        Task<int> CountAsync(
+            string query,
+            bool? isExpansion = null,
+            int? playerCount = null,
+            double? minBggRating = null,
+            CancellationToken cancellationToken = default);
+
         /// <summary>
         /// Enriquece detalhes de registos que já existem no GameSearchCatalog
         /// através do endpoint /thing do BoardGameGeek.
