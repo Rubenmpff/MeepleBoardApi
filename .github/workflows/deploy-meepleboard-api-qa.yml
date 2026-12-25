@@ -107,9 +107,21 @@ jobs:
             }
             Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -InputFile "$env:RUNNER_TEMP/migrations-qa.sql" -Encrypt Mandatory -ConnectionTimeout 60 -QueryTimeout 600 -AbortOnError -ErrorAction Stop
             Write-Output 'EF migrations successfully applied to QA.'
-            $hangfireSql = Join-Path $HOME '.nuget/packages/hangfire.sqlserver/1.8.18/tools/Install.sql'
-            if (-not (Test-Path $hangfireSql)) { throw 'Official Hangfire SQL installation script not found.' }
-            Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -InputFile $hangfireSql -Variable 'HangFireSchema=HangFire' -Encrypt Mandatory -ConnectionTimeout 60 -QueryTimeout 600 -AbortOnError -ErrorAction Stop
+            # Use the official SQL resource embedded in the exact Hangfire assembly built with the API.
+            $assemblyPath = Join-Path $env:GITHUB_WORKSPACE 'MeepleBoardApi/bin/Release/net9.0/Hangfire.SqlServer.dll'
+            if (-not (Test-Path $assemblyPath)) { throw 'Hangfire SQL assembly not found in the API build.' }
+            $assembly = [System.Reflection.Assembly]::LoadFrom($assemblyPath)
+            $stream = $assembly.GetManifestResourceStream('Hangfire.SqlServer.Install.sql')
+            if ($null -eq $stream) { throw 'Hangfire SQL installation resource not found.' }
+            $reader = [System.IO.StreamReader]::new($stream)
+            try {
+              $script = $reader.ReadToEnd().Replace('$(HangFireSchema)', 'HangFire')
+              $hangfireSql = Join-Path $env:RUNNER_TEMP 'hangfire-qa.sql'
+              [System.IO.File]::WriteAllText($hangfireSql, $script)
+            } finally {
+              $reader.Dispose()
+            }
+            Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -InputFile $hangfireSql -Encrypt Mandatory -ConnectionTimeout 60 -QueryTimeout 600 -AbortOnError -ErrorAction Stop
             Write-Output 'Hangfire schema successfully prepared in QA.'
           } finally {
             Remove-Variable token -ErrorAction SilentlyContinue
