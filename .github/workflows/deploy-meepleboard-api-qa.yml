@@ -6,70 +6,62 @@ on:
       - develop
   workflow_dispatch:
 
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: meepleboard-api-qa
+  cancel-in-progress: false
+
 env:
-  AZURE_WEBAPP_NAME: meepleboard-api-qa
-  DOTNET_VERSION: '9.x'
-  API_PROJECT: './MeepleBoardApi/MeepleBoardApi.csproj'
-  PUBLISH_DIR: './publish'
+  AZURE_CONTAINER_APP: meepleboard-qa-api
+  AZURE_RESOURCE_GROUP: meepleboard-qa-rg
+  IMAGE_NAME: ghcr.io/rubenmpff/meepleboard-qa-api
 
 jobs:
-  build:
-    name: Build API
-    runs-on: windows-latest
-
-    permissions:
-      contents: read
+  deploy:
+    name: Build and Deploy QA
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          registry: ghcr.io
+          username: ${{ secrets.MEEPLEBOARDQAAPI_REGISTRY_USERNAME }}
+          password: ${{ secrets.MEEPLEBOARDQAAPI_REGISTRY_PASSWORD }}
 
-      - name: Restore dependencies
-        run: dotnet restore "${{ env.API_PROJECT }}"
-
-      - name: Build
-        run: dotnet build "${{ env.API_PROJECT }}" --configuration Release --no-restore
-
-      - name: Publish
-        run: dotnet publish "${{ env.API_PROJECT }}" --configuration Release --no-build --output "${{ env.PUBLISH_DIR }}"
-
-      - name: Upload deployment artifact
-        uses: actions/upload-artifact@v4
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
         with:
-          name: meepleboard-api
-          path: ${{ env.PUBLISH_DIR }}
-
-  deploy:
-    name: Deploy QA
-    runs-on: windows-latest
-    needs: build
-
-    permissions:
-      id-token: write
-      contents: read
-
-    steps:
-      - name: Download deployment artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: meepleboard-api
-          path: ./publish
+          context: .
+          file: ./MeepleBoardApi/Dockerfile
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
 
       - name: Login to Azure
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_7B1BF4C8930848F8A6104DD2E0C314F3 }}
-          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_30A586BBD0344CF1908BF0EDA3641686 }}
-          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_B38BE6FC45BC479A912035BEE2240482 }}
+          client-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy to Azure Web App
-        uses: azure/webapps-deploy@v3
-        with:
-          app-name: ${{ env.AZURE_WEBAPP_NAME }}
-          slot-name: Production
-          package: ./publish
+      - name: Configure container registry
+        run: |
+          az containerapp registry set \
+            --name "$AZURE_CONTAINER_APP" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --server ghcr.io \
+            --username "${{ secrets.MEEPLEBOARDQAAPI_REGISTRY_USERNAME }}" \
+            --password "${{ secrets.MEEPLEBOARDQAAPI_REGISTRY_PASSWORD }}"
+
+      - name: Deploy to Azure Container Apps
+        run: |
+          az containerapp update \
+            --name "$AZURE_CONTAINER_APP" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --image "$IMAGE_NAME:${{ github.sha }}"
