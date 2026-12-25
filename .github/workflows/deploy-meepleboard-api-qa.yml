@@ -18,6 +18,7 @@ env:
   AZURE_CONTAINER_APP: meepleboard-qa-api
   AZURE_RESOURCE_GROUP: meepleboard-qa-rg
   IMAGE_NAME: ghcr.io/rubenmpff/meepleboard-qa-api
+  QA_SQL_SERVER_NAME: meepleboard-qa-sql
   QA_SQL_SERVER: meepleboard-qa-sql.database.windows.net,1433
   QA_SQL_DATABASE: MeepleBoardQA
 
@@ -78,6 +79,14 @@ jobs:
           tenant-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_SUBSCRIPTION_ID }}
 
+      - name: Temporarily allow only this runner in QA SQL firewall
+        id: qa_firewall
+        run: |
+          ip=$(curl --ipv4 --fail --silent --show-error --max-time 15 https://api.ipify.org)
+          python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$ip"
+          rule="gha-qa-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          az sql server firewall-rule create --resource-group "$AZURE_RESOURCE_GROUP" --server "$QA_SQL_SERVER_NAME" --name "$rule" --start-ip-address "$ip" --end-ip-address "$ip" --output none
+
       - name: Apply pending EF Core migrations to QA
         shell: pwsh
         run: |
@@ -87,11 +96,33 @@ jobs:
           $token = az account get-access-token --resource 'https://database.windows.net/' --query accessToken -o tsv
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token)) { throw 'Could not obtain an Azure SQL access token.' }
           try {
+            for ($attempt = 1; $attempt -le 6; $attempt++) {
+              try {
+                Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -Query 'SELECT 1 AS Ready' -Encrypt Mandatory -ConnectionTimeout 15 -QueryTimeout 15 -AbortOnError -ErrorAction Stop | Out-Null
+                break
+              } catch {
+                if ($attempt -eq 6) { throw }
+                Start-Sleep -Seconds 10
+              }
+            }
             Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -InputFile "$env:RUNNER_TEMP/migrations-qa.sql" -Encrypt Mandatory -ConnectionTimeout 60 -QueryTimeout 600 -AbortOnError -ErrorAction Stop
             Write-Output 'EF migrations successfully applied to QA.'
+            $hangfireSql = Join-Path $HOME '.nuget/packages/hangfire.sqlserver/1.8.18/tools/Install.sql'
+            if (-not (Test-Path $hangfireSql)) { throw 'Official Hangfire SQL installation script not found.' }
+            Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -InputFile $hangfireSql -Variable 'HangFireSchema=HangFire' -Encrypt Mandatory -ConnectionTimeout 60 -QueryTimeout 600 -AbortOnError -ErrorAction Stop
+            Write-Output 'Hangfire schema successfully prepared in QA.'
           } finally {
             Remove-Variable token -ErrorAction SilentlyContinue
           }
+
+      - name: Remove temporary QA SQL firewall rule
+        if: ${{ always() && steps.qa_firewall.outcome != 'skipped' && steps.qa_firewall.outcome != '' }}
+        run: |
+          rule="gha-qa-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          existing=$(az sql server firewall-rule list --resource-group "$AZURE_RESOURCE_GROUP" --server "$QA_SQL_SERVER_NAME" --query "[?name=='$rule'].name" -o tsv)
+          if [ -n "$existing" ]; then
+            az sql server firewall-rule delete --resource-group "$AZURE_RESOURCE_GROUP" --server "$QA_SQL_SERVER_NAME" --name "$rule" --output none
+          fi
 
       - name: Configure container registry
         run: |
