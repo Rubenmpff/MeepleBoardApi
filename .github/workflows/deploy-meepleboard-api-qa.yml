@@ -18,7 +18,8 @@ env:
   AZURE_CONTAINER_APP: meepleboard-qa-api
   AZURE_RESOURCE_GROUP: meepleboard-qa-rg
   IMAGE_NAME: ghcr.io/rubenmpff/meepleboard-qa-api
-  QA_SQL_CONNECTION: 'Server=tcp:meepleboard-qa-sql.database.windows.net,1433;Database=MeepleBoardQA;Authentication=Active Directory Default;Encrypt=True;TrustServerCertificate=False;Connection Timeout=60;'
+  QA_SQL_SERVER: meepleboard-qa-sql.database.windows.net,1433
+  QA_SQL_DATABASE: MeepleBoardQA
 
 jobs:
   deploy:
@@ -78,12 +79,19 @@ jobs:
           subscription-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_SUBSCRIPTION_ID }}
 
       - name: Apply pending EF Core migrations to QA
-        working-directory: MeepleBoard.Infra.Data
-        env:
-          ASPNETCORE_ENVIRONMENT: QA
-          ConnectionStrings__DefaultConnection: ${{ env.QA_SQL_CONNECTION }}
+        shell: pwsh
         run: |
-          "$RUNNER_TEMP/meepleboard-ef/dotnet-ef" database update --configuration Release --no-build --project . --startup-project ../MeepleBoardApi --context MeepleBoardDbContext
+          $ErrorActionPreference = 'Stop'
+          Install-Module -Name SqlServer -RequiredVersion 22.4.5.1 -Repository PSGallery -Scope CurrentUser -Force -AllowClobber
+          Import-Module SqlServer -RequiredVersion 22.4.5.1
+          $token = az account get-access-token --resource 'https://database.windows.net/' --query accessToken -o tsv
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token)) { throw 'Could not obtain an Azure SQL access token.' }
+          try {
+            Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -InputFile "$env:RUNNER_TEMP/migrations-qa.sql" -Encrypt Mandatory -ConnectionTimeout 60 -QueryTimeout 600 -AbortOnError -ErrorAction Stop
+            Write-Output 'EF migrations successfully applied to QA.'
+          } finally {
+            Remove-Variable token -ErrorAction SilentlyContinue
+          }
 
       - name: Configure container registry
         run: |
