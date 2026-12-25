@@ -18,15 +18,42 @@ env:
   AZURE_CONTAINER_APP: meepleboard-qa-api
   AZURE_RESOURCE_GROUP: meepleboard-qa-rg
   IMAGE_NAME: ghcr.io/rubenmpff/meepleboard-qa-api
+  QA_SQL_CONNECTION: 'Server=tcp:meepleboard-qa-sql.database.windows.net,1433;Database=MeepleBoardQA;Authentication=Active Directory Default;Encrypt=True;TrustServerCertificate=False;Connection Timeout=60;'
 
 jobs:
   deploy:
-    name: Build and Deploy QA
+    name: Build, Migrate and Deploy QA
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Install EF Core tools
+        run: dotnet tool install --tool-path "$RUNNER_TEMP/meepleboard-ef" dotnet-ef --version 9.0.2
+
+      - name: Generate idempotent migration script
+        working-directory: MeepleBoard.Infra.Data
+        env:
+          ASPNETCORE_ENVIRONMENT: QA
+          ConnectionStrings__DefaultConnection: 'Server=localhost;Database=MeepleBoardMigrationScript;Integrated Security=True;TrustServerCertificate=True;'
+        run: |
+          "$RUNNER_TEMP/meepleboard-ef/dotnet-ef" migrations script --idempotent --configuration Release --project . --startup-project ../MeepleBoardApi --context MeepleBoardDbContext --output "$RUNNER_TEMP/migrations-qa.sql"
+
+      - name: Upload SQL migration artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: migrations-qa
+          path: ${{ runner.temp }}/migrations-qa.sql
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -50,6 +77,14 @@ jobs:
           tenant-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_SUBSCRIPTION_ID }}
 
+      - name: Apply pending EF Core migrations to QA
+        working-directory: MeepleBoard.Infra.Data
+        env:
+          ASPNETCORE_ENVIRONMENT: QA
+          ConnectionStrings__DefaultConnection: ${{ env.QA_SQL_CONNECTION }}
+        run: |
+          "$RUNNER_TEMP/meepleboard-ef/dotnet-ef" database update --configuration Release --no-build --project . --startup-project ../MeepleBoardApi --context MeepleBoardDbContext
+
       - name: Configure container registry
         run: |
           az containerapp registry set \
@@ -65,3 +100,9 @@ jobs:
             --name "$AZURE_CONTAINER_APP" \
             --resource-group "$AZURE_RESOURCE_GROUP" \
             --image "$IMAGE_NAME:${{ github.sha }}"
+
+      - name: Verify QA API responds
+        run: |
+          fqdn=$(az containerapp show --name "$AZURE_CONTAINER_APP" --resource-group "$AZURE_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+          test -n "$fqdn"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 10 --max-time 30 --output /dev/null "https://$fqdn/swagger/v1/swagger.json"
