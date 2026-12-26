@@ -1,11 +1,11 @@
-﻿using MeepleBoard.Application.DTOs;
+﻿using MeepleBoard.Services.DTOs;
 
 namespace MeepleBoard.Services.Interfaces
 {
     public interface IGameSessionService
     {
-        Task<IEnumerable<GameSessionDto>> GetAllAsync(bool includeRelations = false);
-        Task<GameSessionDto?> GetByIdAsync(Guid id, bool includeRelations = true);
+        Task<IEnumerable<GameSessionDto>> GetAllAsync(Guid userId, bool includeRelations = false);
+        Task<GameSessionDto?> GetByIdAsync(Guid id, Guid userId, bool includeRelations = true);
         Task<IEnumerable<GameSessionDto>> GetMineAsync(Guid userId);
         Task<GameSessionDto> CreateAsync(CreateGameSessionDto dto, Guid organizerId);
 
@@ -17,6 +17,12 @@ namespace MeepleBoard.Services.Interfaces
 
         /// <summary>Encerra a sessão com sucesso (Closed). Só organizer.</summary>
         Task CloseSessionAsync(Guid sessionId, Guid organizerId);
+
+        /// <summary>Organizer escolhe outra hora de fim (até 48 h após o início real).</summary>
+        Task<GameSessionDto> SetCloseTimeAsync(Guid sessionId, Guid organizerId, DateTime closesAtUtc);
+
+        /// <summary>Organizer define, altera ou remove o jogo previsto enquanto a sessão está aberta.</summary>
+        Task<GameSessionDto> SetPlannedGameAsync(Guid sessionId, Guid organizerId, Guid? gameId);
 
         /// <summary>
         /// Cancela a sessão manualmente (Cancelled). Só organizer.

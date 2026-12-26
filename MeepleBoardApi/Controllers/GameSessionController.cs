@@ -1,4 +1,4 @@
-﻿using MeepleBoard.Application.DTOs;
+﻿using MeepleBoard.Services.DTOs;
 using MeepleBoard.CrossCutting.Security;
 using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Mapping.Dtos;
@@ -53,7 +53,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Unauthorized(new { message = ex.Message });
+                return Unauthorized(new { message = this.Of(ex) });
             }
         }
 
@@ -65,7 +65,7 @@ namespace MeepleBoardApi.Controllers
         [ProducesResponseType(typeof(IEnumerable<GameSessionDto>), 200)]
         public async Task<IActionResult> GetAll()
         {
-            var sessions = await _sessionService.GetAllAsync();
+            var sessions = await _sessionService.GetAllAsync(GetAuthUserId());
             return Ok(sessions);
         }
 
@@ -77,11 +77,13 @@ namespace MeepleBoardApi.Controllers
         [ProducesResponseType(404)]
         public async Task<IActionResult> GetById(Guid id)
         {
-            var session = await _sessionService.GetByIdAsync(id);
-            if (session == null)
-                return NotFound(new { message = "Sessão não encontrada." });
-
-            return Ok(session);
+            try
+            {
+                var session = await _sessionService.GetByIdAsync(id, GetAuthUserId());
+                if (session == null) return NotFound();
+                return Ok(session);
+            }
+            catch (UnauthorizedAccessException) { return Forbid(); }
         }
 
         /// <summary>
@@ -108,15 +110,15 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Unauthorized(new { message = ex.Message });
+                return Unauthorized(new { message = this.Of(ex) });
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(new { message = ex.Message });
+                return Conflict(new { message = this.Of(ex) });
             }
             catch (Exception ex)
             {
@@ -150,19 +152,19 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Unauthorized(new { message = ex.Message });
+                return Unauthorized(new { message = this.Of(ex) });
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(new { message = ex.Message });
+                return Conflict(new { message = this.Of(ex) });
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { message = ex.Message });
+                return NotFound(new { message = this.Of(ex) });
             }
         }
 
@@ -186,59 +188,107 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Unauthorized(new { message = ex.Message });
+                return Unauthorized(new { message = this.Of(ex) });
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { message = ex.Message });
+                return BadRequest(new { message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(new { message = ex.Message });
+                return Conflict(new { message = this.Of(ex) });
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { message = ex.Message });
+                return NotFound(new { message = this.Of(ex) });
             }
         }
 
         /// <summary>
-        /// Fecha uma sessão de jogo (só Organizer).
+        /// O organizador termina já a sessão a decorrer. Repetir devolve 200 sem mudar a hora guardada.
+        /// 403 a quem não organiza; 409 numa sessão agendada (cancela-se) ou cancelada.
         /// </summary>
         [HttpPost("{id:guid}/close")]
         [ProducesResponseType(200)]
+        [ProducesResponseType(403)]
         [ProducesResponseType(404)]
+        [ProducesResponseType(409)]
         public async Task<IActionResult> Close(Guid id)
         {
+            Guid authUserId;
+            try { authUserId = GetAuthUserId(); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
             try
             {
-                var authUserId = GetAuthUserId();
-
                 await _sessionService.CloseSessionAsync(id, authUserId);
-
-                return Ok(new { message = "Sessão encerrada com sucesso." });
+                return Ok(new { message = "Sessão terminada." });
             }
-            catch (UnauthorizedAccessException ex)
-            {
-                return Unauthorized(new { message = ex.Message });
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(new { message = ex.Message });
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Conflict(new { message = ex.Message });
-            }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
+        public sealed record CloseTimeRequest(DateTime ClosesAt);
+
+        /// <summary>
+        /// O organizador escolhe outra hora de fim para a sessão a decorrer (até 48 h após o início real).
+        /// </summary>
+        [HttpPut("{id:guid}/close-time")]
+        public async Task<IActionResult> SetCloseTime(Guid id, [FromBody] CloseTimeRequest request)
+        {
+            Guid authUserId;
+            try { authUserId = GetAuthUserId(); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
+            try
+            {
+                return Ok(await _sessionService.SetCloseTimeAsync(id, authUserId, request.ClosesAt));
+            }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+        }
+
+        public sealed record PlannedGameRequest(Guid? GameId);
+
+        /// <summary>Organizer define, altera ou remove (gameId null) o jogo previsto; partidas, prazo e horas não mudam.</summary>
+        [HttpPut("{id:guid}/planned-game")]
+        public async Task<IActionResult> SetPlannedGame(Guid id, [FromBody] PlannedGameRequest request)
+        {
+            Guid authUserId;
+            try { authUserId = GetAuthUserId(); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
+            try
+            {
+                return Ok(await _sessionService.SetPlannedGameAsync(id, authUserId, request.GameId));
+            }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+        }
+
+        /// <summary>
+        /// O organizador cancela (apaga) uma sessão agendada. 403 a quem não organiza;
+        /// 409 numa sessão a decorrer (termina-se) ou já terminada.
+        /// </summary>
         [HttpPost("{id:guid}/cancel")]
         [Authorize]
         public async Task<IActionResult> Cancel(Guid id)
         {
-            var organizerId = User.GetUserId();
-            await _sessionService.CancelSessionAsync(id, organizerId);
-            return NoContent();
+            Guid authUserId;
+            try { authUserId = GetAuthUserId(); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
+            try
+            {
+                await _sessionService.CancelSessionAsync(id, authUserId);
+                return NoContent();
+            }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
     }

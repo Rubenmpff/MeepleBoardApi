@@ -1,3 +1,5 @@
+using MeepleBoard.Domain.Entities;
+using MeepleBoard.Domain.Interfaces;
 ﻿
 using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Mapping.Dtos;
@@ -5,11 +7,35 @@ using MeepleBoard.Services.Mapping.Dtos;
 public sealed class FriendshipService : IFriendshipService
 {
     private readonly IFriendshipRepository _repo;
+    private readonly ICommunityRepository _community;
+    private readonly IUserRepository? _users;
+    private readonly INotificationService? _notifications;
 
-    public FriendshipService(IFriendshipRepository repo)
+    public FriendshipService(IFriendshipRepository repo, ICommunityRepository community, IUserRepository? users = null, INotificationService? notifications = null)
     {
         _repo = repo;
+        _community = community;
+        _users = users;
+        _notifications = notifications;
     }
+
+    /// <summary>NOT01: a friend request received or accepted, if the person wants these; a failed push changes nothing.</summary>
+    private async Task NotifyAsync(Guid toUserId, Guid fromUserId, string type, CancellationToken ct)
+    {
+        if (_users == null || _notifications == null) return;
+        try
+        {
+            if ((await _users.GetByIdAsync(toUserId, ct))?.PushTokenFor(NotificationKind.FriendRequests) is not string token) return;
+            var name = (await _users.GetByIdAsync(fromUserId, ct))?.UserName;
+            var who = string.IsNullOrWhiteSpace(name) || User.IsDeletedMarker(name) ? "Alguém" : name;
+            var (title, body) = type == "friend_request" ? ("👋 Pedido de amizade", $"{who} quer ser teu amigo no MeepleBoard.") : ("🤝 Pedido aceite", $"{who} aceitou o teu pedido de amizade.");
+            await _notifications.SendAsync(token, title, body, new { type, userId = fromUserId.ToString() }, ct);
+        }
+        catch { /* the request stands */ }
+    }
+
+    // Neutral on purpose: the same text whoever blocked whom (docs/proposta-bloqueio-comunidade.md).
+    public const string Unavailable = "Não é possível enviar o pedido a esta pessoa.";
 
     public async Task<IReadOnlyList<FriendLiteDto>> GetMyFriendsAsync(Guid currentUserId, CancellationToken ct = default)
     {
@@ -32,7 +58,9 @@ public sealed class FriendshipService : IFriendshipService
         if (string.IsNullOrWhiteSpace(query) || query.Trim().Length < 2)
             return Array.Empty<UserSearchResultDto>();
 
-        var list = await _repo.SearchUsersAsync(currentUserId, query, 30, ct);
+        // A block either way: neither finds the other.
+        var blocked = (await _community.BlockedEitherWayAsync(currentUserId, ct)).ToHashSet();
+        var list = (await _repo.SearchUsersAsync(currentUserId, query, 30 + blocked.Count, ct)).Where(x => !blocked.Contains(x.Id)).Take(30);
         return list.Select(x => new UserSearchResultDto(
             x.Id, x.UserName, x.ProfilePictureUrl,
             RelationshipStatus(x.Status, x.InitiatorId, currentUserId), x.RequestId, x.IsOnline)).ToList();
@@ -41,6 +69,8 @@ public sealed class FriendshipService : IFriendshipService
     public async Task<UserProfileDto?> GetProfileAsync(
         Guid currentUserId, Guid targetUserId, CancellationToken ct = default)
     {
+        // A block either way: the profile answers as not found.
+        if (await _community.IsBlockedEitherWayAsync(currentUserId, targetUserId, ct)) return null;
         var p = await _repo.GetProfileAsync(currentUserId, targetUserId, ct);
         if (p is null) return null;
 
@@ -56,7 +86,7 @@ public sealed class FriendshipService : IFriendshipService
                 x.MatchId, x.GameId, x.GameName, x.ImageUrl, x.MatchDate, x.Result)).ToList(),
             p.RecentSharedSessions.Select(x => new SharedSessionDto(
                 x.SessionId, x.Name, x.Date, x.MatchesCount)).ToList(),
-            p.LibraryPrivacy, p.CanViewLibrary, p.IsOnline);
+            p.LibraryPrivacy, p.CanViewLibrary, p.IsOnline, p.MatchesWithoutResult, p.KnownResultMatches, p.LegacyResultMatches);
     }
 
     public async Task<SharedMatchesPageDto> GetSharedMatchesAsync(
@@ -86,6 +116,9 @@ public sealed class FriendshipService : IFriendshipService
     /// </summary>
     private async Task EnsureAcceptedFriendsAsync(Guid currentUserId, Guid targetUserId, CancellationToken ct)
     {
+        // Blocking ends the friendship; checked as well so the answer is the same as for anyone who is not a friend.
+        if (await _community.IsBlockedEitherWayAsync(currentUserId, targetUserId, ct))
+            throw new UnauthorizedAccessException("Só podes ver isto para amigos.");
         var friendship = await _repo.GetByPairAsync(currentUserId, targetUserId, ct);
         if (friendship?.Status != FriendshipStatus.Accepted)
             throw new UnauthorizedAccessException("Só podes ver isto para amigos.");
@@ -93,7 +126,7 @@ public sealed class FriendshipService : IFriendshipService
 
     private static SharedMatchDetailDto MapMatchDetail(SharedMatchDetailProjection x)
         => new(x.MatchId, x.GameId, x.GameName, x.ImageUrl, x.MatchDate, x.Result,
-            x.DurationInMinutes, x.Location, x.CurrentUserScore, x.OtherUserScore);
+            x.DurationInMinutes, x.Location, x.CurrentUserScore, x.OtherUserScore, x.GameMode, x.CurrentOutcome, x.OtherOutcome, x.ResultSource);
 
     public async Task<IReadOnlyList<FriendRequestDto>> GetIncomingAsync(Guid currentUserId, CancellationToken ct = default)
     {
@@ -104,6 +137,7 @@ public sealed class FriendshipService : IFriendshipService
     public async Task RequestFriendshipAsync(Guid currentUserId, Guid toUserId, CancellationToken ct = default)
     {
         if (currentUserId == toUserId) throw new InvalidOperationException("You cannot add yourself.");
+        if (await _community.IsBlockedEitherWayAsync(currentUserId, toUserId, ct)) throw new InvalidOperationException(Unavailable);
 
         var existing = await _repo.GetByPairAsync(currentUserId, toUserId, ct);
         if (existing is not null)
@@ -125,6 +159,7 @@ public sealed class FriendshipService : IFriendshipService
             existing.UpdatedAt = DateTime.UtcNow;
             await _repo.UpdateAsync(existing, ct);
             await _repo.SaveChangesAsync(ct);
+            await NotifyAsync(toUserId, currentUserId, "friend_request", ct);
             return;
         }
 
@@ -142,6 +177,7 @@ public sealed class FriendshipService : IFriendshipService
 
         await _repo.AddAsync(friendship, ct);
         await _repo.SaveChangesAsync(ct);
+        await NotifyAsync(toUserId, currentUserId, "friend_request", ct);
     }
 
     public async Task AcceptAsync(Guid currentUserId, Guid requestId, CancellationToken ct = default)
@@ -154,12 +190,15 @@ public sealed class FriendshipService : IFriendshipService
         if (!isInPair) throw new UnauthorizedAccessException("Not allowed.");
         if (f.Status != FriendshipStatus.Pending) throw new InvalidOperationException("Request is not pending.");
         if (f.InitiatorId == currentUserId) throw new InvalidOperationException("You cannot accept your own request.");
+        // Blocking removes pending requests; a request that slipped in at the same moment is still refused.
+        if (await _community.IsBlockedEitherWayAsync(f.UserAId, f.UserBId, ct)) throw new InvalidOperationException("Não é possível aceitar este pedido.");
 
         f.Status = FriendshipStatus.Accepted;
         f.UpdatedAt = DateTime.UtcNow;
 
         await _repo.UpdateAsync(f, ct);
         await _repo.SaveChangesAsync(ct);
+        await NotifyAsync(f.InitiatorId, currentUserId, "friend_accepted", ct);
     }
 
     public async Task RejectAsync(Guid currentUserId, Guid requestId, CancellationToken ct = default)

@@ -1,5 +1,6 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using MeepleBoard.Domain.Enums;
 
 namespace MeepleBoard.Domain.Entities
 {
@@ -51,6 +52,34 @@ namespace MeepleBoard.Domain.Entities
         [Key]
         public Guid Id { get; private set; }
 
+        /// <summary>Authenticated creator of new matches; unknown for legacy matches.</summary>
+        public Guid? CreatorId { get; private set; }
+
+        public void SetCreator(Guid userId)
+        {
+            if (userId == Guid.Empty || CreatorId.HasValue) throw new InvalidOperationException("Invalid or already assigned creator.");
+            CreatorId = userId;
+        }
+
+        /// <summary>
+        /// Idempotency: the key the app keeps for one draft across every attempt to save it, unique per creator (database
+        /// index), and the fingerprint of that request so a repeat with other data is told apart. Null for older matches
+        /// and for clients that do not send a key.
+        /// </summary>
+        public Guid? ClientRequestId { get; private set; }
+
+        [MaxLength(64)]
+        public string? ClientRequestFingerprint { get; private set; }
+
+        public void SetClientRequest(Guid clientRequestId, string fingerprint)
+        {
+            if (clientRequestId == Guid.Empty) throw new ArgumentException("Chave do pedido inválida.");
+            if (fingerprint is not { Length: 64 }) throw new ArgumentException("Impressão do pedido inválida.");
+            if (ClientRequestId.HasValue) throw new InvalidOperationException("A chave do pedido já foi atribuída.");
+            ClientRequestId = clientRequestId;
+            ClientRequestFingerprint = fingerprint;
+        }
+
         [Required]
         public DateTime MatchDate { get; private set; }
 
@@ -65,6 +94,20 @@ namespace MeepleBoard.Domain.Entities
 
         [ForeignKey("GameSessionId")]
         public virtual GameSession? GameSession { get; private set; }
+
+        [MaxLength(16)]
+        public string? GameMode { get; private set; }
+        [MaxLength(16)]
+        public string? Result { get; private set; }
+        public bool? SharedVictoryAllowed { get; private set; }
+
+        public void SetExplicitResult(string mode, string result, bool shared, IReadOnlyDictionary<Guid, string> outcomes)
+        {
+            GameMode = mode; Result = result; SharedVictoryAllowed = shared;
+            SetSoloGame(mode == "SOLO");
+            var winners = outcomes.Where(p => p.Value == "Win").Select(p => p.Key).ToList();
+            SetWinner(mode != "COOPERATIVE" && winners.Count == 1 ? winners[0] : null);
+        }
 
         public bool IsSoloGame { get; private set; }
 
@@ -177,6 +220,7 @@ namespace MeepleBoard.Domain.Entities
             {
                 Location = location;
                 ScoreSummary = scoreSummary;
+                if (DurationInMinutes != duration) DurationMethod = null;
                 DurationInMinutes = duration;
                 UpdateTimestamp();
             }
@@ -277,6 +321,27 @@ namespace MeepleBoard.Domain.Entities
         }
 
         public void SetDuration(int? duration) => DurationInMinutes = duration;
+
+        /// <summary>How the duration was obtained; null for matches recorded before the question existed.</summary>
+        public DurationMethod? DurationMethod { get; private set; }
+
+        /// <summary>
+        /// Records the duration together with how it was obtained. Measured or estimated needs a positive
+        /// number of minutes; «Não sei» and «por indicar» have none. Without a method (older clients) only the minutes change.
+        /// </summary>
+        public void SetDuration(int? minutes, DurationMethod? method)
+        {
+            if (method is Enums.DurationMethod.Measured or Enums.DurationMethod.Estimated && (minutes is null or < 1))
+                throw new ArgumentException("Uma duração medida ou estimada tem de ser superior a zero.");
+            if (method == Enums.DurationMethod.Unknown && minutes.HasValue)
+                throw new ArgumentException("«Não sei» não tem minutos.");
+            if (method == Enums.DurationMethod.Pending && minutes.HasValue)
+                throw new ArgumentException("Uma duração por indicar não tem minutos.");
+            if (DurationInMinutes == minutes && DurationMethod == method) return;
+            DurationInMinutes = minutes;
+            DurationMethod = method;
+            UpdateTimestamp();
+        }
 
         public void SetLocation(string? location)
         {

@@ -1,4 +1,5 @@
-﻿using AspNetCoreRateLimit;
+﻿
+using AspNetCoreRateLimit;
 using FluentValidation;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Infra.Data.Context;
@@ -9,7 +10,7 @@ using MeepleBoard.Services.Implementations;
 using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Job;
 using MeepleBoard.Services.Validator;
-using MeepleBoardApi.Services.Mapping.AutoMapper;
+using MeepleBoard.Services.Mapping.AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -112,6 +113,26 @@ namespace MeepleBoard.CrossCutting.IoC
                 ICampaignRepository,
                 CampaignRepository>();
 
+            services.AddScoped<
+                IGameResourceRepository,
+                GameResourceRepository>();
+
+            services.AddScoped<
+                IExperienceRepository,
+                ExperienceRepository>();
+
+            services.AddScoped<
+                ICommunityRepository,
+                CommunityRepository>();
+
+            services.AddScoped<
+                ILegalRepository,
+                LegalRepository>();
+
+            services.AddScoped<
+                IStatisticsRepository,
+                StatisticsRepository>();
+
             return services;
         }
 
@@ -127,9 +148,12 @@ namespace MeepleBoard.CrossCutting.IoC
                SERVIÇOS DE APLICAÇÃO
             ========================================================== */
 
+
             services.AddScoped<
                 IUserService,
                 UserService>();
+
+            services.AddScoped<IAccountDeletionService, AccountDeletionService>();
 
             services.AddScoped<
                 IGameService,
@@ -163,6 +187,10 @@ namespace MeepleBoard.CrossCutting.IoC
                 IAuthService,
                 AuthService>();
 
+            // Per-address limits for recovery and confirmation emails, shared by every request.
+            services.AddSingleton<EmailRequestThrottle>();
+            services.AddSingleton<LoginAttemptGuard>();
+
             services.AddScoped<
                 ITokenService,
                 TokenService>();
@@ -174,6 +202,30 @@ namespace MeepleBoard.CrossCutting.IoC
             services.AddScoped<
                 ICampaignService,
                 CampaignService>();
+
+            services.AddScoped<
+                IGameResourceService,
+                GameResourceService>();
+
+            services.AddScoped<
+                IExperienceService,
+                ExperienceService>();
+
+            services.AddScoped<
+                ICommunityService,
+                CommunityService>();
+
+            services.AddScoped<
+                ILegalService,
+                LegalService>();
+
+            services.AddScoped<
+                IGameDurationService,
+                GameDurationService>();
+
+            services.AddScoped<
+                IStatisticsService,
+                StatisticsService>();
 
             /* =========================================================
                SERVIÇOS EXTERNOS
@@ -235,12 +287,18 @@ namespace MeepleBoard.CrossCutting.IoC
             services.AddScoped<UserCleanupJob>();
 
             services.AddScoped<SessionCleanupJob>();
+            services.AddScoped<SessionAutoCloseJob>();
+            services.AddScoped<PhotoDeletionJob>();
+            services.AddScoped<GameImageRefreshJob>();
+            services.AddSingleton<GameImageRefreshRequests>();
 
             services.AddScoped<MatchCleanupJob>();
 
             services.AddScoped<BGGSyncJob>();
 
             services.AddScoped<BggGameCatalogImportJob>();
+
+            services.AddScoped<BggSearchTokenRebuildJob>();
 
             return services;
         }

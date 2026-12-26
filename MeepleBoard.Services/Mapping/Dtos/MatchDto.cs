@@ -1,10 +1,18 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace MeepleBoard.Services.DTOs
 {
     public class MatchDto
     {
+        /// <summary>True when a repeated create request returned the match already saved (idempotency); never serialized.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool Replayed { get; set; }
+
+        /// <summary>When the match was registered (e.g. a forgotten match registered after its session ended).</summary>
+        public DateTime CreatedAt { get; set; }
+
         public Guid Id { get; init; } = Guid.NewGuid();
+        public Guid? CreatorId { get; init; }
 
         [Required(ErrorMessage = "A data da partida é obrigatória.")]
         [DataType(DataType.DateTime)]
@@ -30,9 +38,19 @@ namespace MeepleBoard.Services.DTOs
         public string? WinnerName { get; init; }
 
         public bool IsSoloGame { get; init; } = false;
+        public string? GameMode { get; init; }
+        public string? Result { get; init; }
+        public List<Guid>? ResultPlayerIds { get; init; }
+        public bool? SharedVictoryAllowed { get; init; }
+        public string ResultSource => Result == null ? "Legacy" : "Explicit";
+        public List<Guid> WinnerIds { get; init; } = new();
+
 
         [Range(0, int.MaxValue, ErrorMessage = "A duração da partida não pode ser negativa.")]
         public int? DurationInMinutes { get; init; }
+
+        /// <summary>"Measured", "Estimated", "Unknown", or null for matches recorded before the question existed.</summary>
+        public string? DurationMethod { get; init; }
 
         [MaxLength(200, ErrorMessage = "O local da partida deve ter no máximo 200 caracteres.")]
         public string? Location { get; init; }
@@ -43,16 +61,29 @@ namespace MeepleBoard.Services.DTOs
         [MinLength(1, ErrorMessage = "A partida deve ter pelo menos um jogador.")]
         public List<MatchPlayerDto> Players { get; init; } = new();
 
+        /// <summary>Expansions used in this match (EXP01); empty when none were indicated, as in older matches.</summary>
+        public List<MatchExpansionDto> Expansions { get; set; } = new();
+
+        /// <summary>On update only: the expansions as they should be; null leaves them as they are.</summary>
+        public List<Guid>? ExpansionIds { get; init; }
+
+        /// <summary>The viewer chose «Avaliar depois» and has not rated yet («por avaliar»).</summary>
+        public bool RatingDeferred { get; set; }
+
         // ── Diário de partida ────────────────────────────────────────────────
 
         [Range(0, 10, ErrorMessage = "O rating deve ser entre 0 e 10.")]
-        public double? PersonalRating { get; init; }
+        public double? PersonalRating { get; set; }
 
         [MaxLength(2000)]
+        [System.Text.Json.Serialization.JsonIgnore]
         public string? Notes { get; init; }
 
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? PersonalNotes { get; set; }
+
         [MaxLength(500)]
-        public string? Tags { get; init; }
+        public string? Tags { get; set; }
 
         // ── Estado do diário ─────────────────────────────────────────────────
 
@@ -97,7 +128,7 @@ namespace MeepleBoard.Services.DTOs
             if (validationContext?.ObjectInstance is not MatchDto matchDto)
                 return ValidationResult.Success;
 
-            if (!matchDto.IsSoloGame && (value == null || (value is Guid guidValue && guidValue == Guid.Empty)))
+            if (matchDto.Result == null && !matchDto.IsSoloGame && (value == null || (value is Guid guidValue && guidValue == Guid.Empty)))
                 return new ValidationResult(ErrorMessage);
 
             return ValidationResult.Success;

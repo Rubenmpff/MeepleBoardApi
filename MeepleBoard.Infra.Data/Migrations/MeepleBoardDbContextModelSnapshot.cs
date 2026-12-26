@@ -200,6 +200,171 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.ToTable("EmailResendLogs");
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.ExperienceReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("PublicationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("ReporterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ResolvedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReporterId");
+
+                    b.HasIndex("PublicationId", "ReporterId");
+
+                    b.ToTable("ExperienceReports");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingContest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ClosedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long?>("ClosedRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("OpenedRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("MatchId", "Status");
+
+                    b.ToTable("FriendRankingContests");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingDeclaration", b =>
+                {
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long?>("ParticipationRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ResultRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("MatchId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("FriendRankingDeclarations");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingMatchState", b =>
+                {
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("ParticipationRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ResultRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("MatchId");
+
+                    b.ToTable("FriendRankingMatchStates");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingPreference", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("PublicConsentAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PublicConsentVersion")
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Visibility")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasDefaultValue("Off");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("Visibility", "UserId");
+
+                    b.ToTable("FriendRankingPreferences");
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.Game", b =>
                 {
                     b.Property<Guid>("Id")
@@ -211,6 +376,9 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .HasColumnType("nvarchar(150)");
 
                     b.Property<double?>("AverageRating")
+                        .HasColumnType("float");
+
+                    b.Property<double?>("AverageWeight")
                         .HasColumnType("float");
 
                     b.Property<int?>("BGGId")
@@ -243,10 +411,25 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<bool>("IsCooperative")
                         .HasColumnType("bit");
 
+                    b.Property<int?>("MaxPlayTime")
+                        .HasColumnType("int");
+
                     b.Property<int?>("MaxPlayers")
                         .HasColumnType("int");
 
+                    b.Property<int>("MeepleBoardRaters")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MeepleBoardRatingsCount")
+                        .HasColumnType("int");
+
                     b.Property<int?>("MeepleBoardScore")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MinAge")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MinPlayTime")
                         .HasColumnType("int");
 
                     b.Property<int?>("MinPlayers")
@@ -277,6 +460,137 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.HasIndex("BaseGameId");
 
                     b.ToTable("Games");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.GameResource", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Author")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("Compatibility")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Expansion")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool?>("IsFree")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsOfficial")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Language")
+                        .HasMaxLength(2)
+                        .HasColumnType("nvarchar(2)");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<string>("PrintCategory")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("ReviewNote")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ReviewedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid?>("SuggestedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ThumbnailUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SuggestedById");
+
+                    b.HasIndex("GameId", "Status");
+
+                    b.ToTable("GameResources");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.GameResourceReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ResolvedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ResourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("ResourceId", "UserId");
+
+                    b.ToTable("GameResourceReports");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.GameSearchCatalog", b =>
@@ -353,7 +667,31 @@ namespace MeepleBoard.Infra.Data.Migrations
 
                     b.HasIndex("IsExpansion", "NormalizedName");
 
+                    b.HasIndex("RatingsCount", "BggRank", "AverageRating", "Name", "BggId")
+                        .IsDescending(true, false, true, false, false)
+                        .HasFilter("[DetailsSyncedAt] IS NULL");
+
                     b.ToTable("GameSearchCatalog", (string)null);
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.GameSearchToken", b =>
+                {
+                    b.Property<int>("BggId")
+                        .HasColumnType("int");
+
+                    b.Property<short>("Position")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("BggId", "Position");
+
+                    b.HasIndex("Token", "BggId");
+
+                    b.ToTable("GameSearchToken", (string)null);
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.GameSession", b =>
@@ -361,6 +699,12 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("ClosedAutomatically")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("ClosesAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("EndDate")
                         .HasColumnType("datetime2");
@@ -380,6 +724,9 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<Guid>("OrganizerId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("PlannedGameId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime?>("ResponseDeadline")
                         .HasColumnType("datetime2");
 
@@ -392,6 +739,8 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OrganizerId");
+
+                    b.HasIndex("PlannedGameId");
 
                     b.ToTable("GameSessions");
                 });
@@ -436,6 +785,100 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.ToTable("GameSessionPlayers");
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.LegalAcceptance", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AcceptedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("LegalDocumentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LegalDocumentId");
+
+                    b.HasIndex("UserId", "LegalDocumentId")
+                        .IsUnique();
+
+                    b.ToTable("LegalAcceptances");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.LegalDocument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("PublishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("PublishedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("RequiresAcceptance")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kind", "Version")
+                        .IsUnique();
+
+                    b.ToTable("LegalDocuments");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.LibraryEntryTag", b =>
+                {
+                    b.Property<Guid>("LibraryEntryId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TagId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("LibraryEntryId", "TagId");
+
+                    b.HasIndex("TagId");
+
+                    b.ToTable("LibraryEntryTags");
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.Match", b =>
                 {
                     b.Property<Guid>("Id")
@@ -445,17 +888,34 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<DateTime>("AutoCloseAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("ClientRequestFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid?>("ClientRequestId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime?>("ClosedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int?>("DurationInMinutes")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("DurationMethod")
                         .HasColumnType("int");
 
                     b.Property<Guid>("GameId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("GameMode")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
 
                     b.Property<Guid?>("GameSessionId")
                         .HasColumnType("uniqueidentifier");
@@ -483,9 +943,16 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<double?>("PersonalRating")
                         .HasColumnType("float");
 
+                    b.Property<string>("Result")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
                     b.Property<string>("ScoreSummary")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool?>("SharedVictoryAllowed")
+                        .HasColumnType("bit");
 
                     b.Property<string>("Tags")
                         .HasMaxLength(500)
@@ -509,7 +976,74 @@ namespace MeepleBoard.Infra.Data.Migrations
 
                     b.HasIndex("WinnerId");
 
+                    b.HasIndex("CreatorId", "ClientRequestId")
+                        .IsUnique()
+                        .HasFilter("[ClientRequestId] IS NOT NULL");
+
+                    b.HasIndex("GameId", "MatchDate");
+
                     b.ToTable("Matches");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExpansion", b =>
+                {
+                    b.Property<Guid>("MatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ExpansionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("MatchId", "ExpansionId");
+
+                    b.HasIndex("ExpansionId");
+
+                    b.ToTable("MatchExpansions");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExperiencePublication", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("CommentEditedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("CommentPublishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("HiddenAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("HiddenById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("HiddenReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<Guid>("JournalEntryId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("RatingPublishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JournalEntryId")
+                        .IsUnique();
+
+                    b.ToTable("MatchExperiencePublications");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchJournalEntry", b =>
@@ -528,12 +1062,15 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .HasMaxLength(3000)
                         .HasColumnType("nvarchar(3000)");
 
-                    b.Property<int?>("PersonalRating")
-                        .HasColumnType("int");
+                    b.Property<double?>("PersonalRating")
+                        .HasColumnType("float");
 
                     b.Property<string>("PhotoUrlsJson")
                         .HasMaxLength(5000)
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("RatingDeferred")
+                        .HasColumnType("bit");
 
                     b.Property<string>("Tags")
                         .HasMaxLength(500)
@@ -570,6 +1107,10 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<Guid>("MatchId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
                     b.Property<int?>("RankPosition")
                         .HasColumnType("int");
 
@@ -590,6 +1131,125 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("MatchPlayers");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PersonalTag", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("PersonalTags");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PhotoReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<Guid>("JournalEntryId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("PhotoUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("ReporterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ResolvedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReporterId");
+
+                    b.HasIndex("JournalEntryId", "ReporterId");
+
+                    b.ToTable("PhotoReports");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PublicationPhoto", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("HiddenAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("HiddenById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("HiddenReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("PhotoUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("PublicationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("PublishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("RemovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PublicationId", "PhotoUrl")
+                        .IsUnique();
+
+                    b.ToTable("PublicationPhotos");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.RefreshToken", b =>
@@ -637,7 +1297,13 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("ContributesDurationStats")
+                        .HasColumnType("bit");
+
                     b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<string>("Email")
@@ -671,6 +1337,15 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<bool>("NotifyFriendRequests")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("NotifyInvitations")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("NotifyMatchActivity")
+                        .HasColumnType("bit");
+
                     b.Property<string>("PasswordHash")
                         .HasColumnType("nvarchar(max)");
 
@@ -689,6 +1364,28 @@ namespace MeepleBoard.Infra.Data.Migrations
 
                     b.Property<string>("SecurityStamp")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("SuspendedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("SuspendedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("SuspendedUntil")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("SuspensionLiftedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("SuspensionLiftedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SuspensionReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("TokensRevokedAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<bool>("TwoFactorEnabled")
                         .HasColumnType("bit");
@@ -711,6 +1408,24 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .HasFilter("[NormalizedUserName] IS NOT NULL");
 
                     b.ToTable("AspNetUsers", (string)null);
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.UserBlock", b =>
+                {
+                    b.Property<Guid>("BlockerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("BlockedId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("BlockerId", "BlockedId");
+
+                    b.HasIndex("BlockedId");
+
+                    b.ToTable("UserBlocks");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.UserGameLibrary", b =>
@@ -753,6 +1468,49 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("UserGameLibraries");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.UserReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("ReportedUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ReporterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ResolvedById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReporterId");
+
+                    b.HasIndex("ReportedUserId", "ReporterId");
+
+                    b.ToTable("UserReports");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole<System.Guid>", b =>
@@ -975,6 +1733,72 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.ExperienceReport", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.MatchExperiencePublication", "Publication")
+                        .WithMany("Reports")
+                        .HasForeignKey("PublicationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "Reporter")
+                        .WithMany()
+                        .HasForeignKey("ReporterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Publication");
+
+                    b.Navigation("Reporter");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingContest", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("MeepleBoard.Domain.Entities.Match", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingDeclaration", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.Match", null)
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingMatchState", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.Match", null)
+                        .WithOne()
+                        .HasForeignKey("MeepleBoard.Domain.Entities.FriendRankingMatchState", "MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.FriendRankingPreference", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.Game", b =>
                 {
                     b.HasOne("MeepleBoard.Domain.Entities.Game", "BaseGame")
@@ -985,6 +1809,43 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("BaseGame");
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.GameResource", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.Game", "Game")
+                        .WithMany()
+                        .HasForeignKey("GameId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "SuggestedBy")
+                        .WithMany()
+                        .HasForeignKey("SuggestedById")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Game");
+
+                    b.Navigation("SuggestedBy");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.GameResourceReport", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.GameResource", "Resource")
+                        .WithMany("Reports")
+                        .HasForeignKey("ResourceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Resource");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.GameSession", b =>
                 {
                     b.HasOne("MeepleBoard.Domain.Entities.User", "Organizer")
@@ -993,7 +1854,14 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("MeepleBoard.Domain.Entities.Game", "PlannedGame")
+                        .WithMany()
+                        .HasForeignKey("PlannedGameId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Organizer");
+
+                    b.Navigation("PlannedGame");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.GameSessionPlayer", b =>
@@ -1013,6 +1881,40 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("Session");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.LegalAcceptance", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.LegalDocument", null)
+                        .WithMany()
+                        .HasForeignKey("LegalDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.LibraryEntryTag", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.UserGameLibrary", "LibraryEntry")
+                        .WithMany()
+                        .HasForeignKey("LibraryEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.PersonalTag", "Tag")
+                        .WithMany("Entries")
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("LibraryEntry");
+
+                    b.Navigation("Tag");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.Match", b =>
@@ -1038,6 +1940,36 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("GameSession");
 
                     b.Navigation("Winner");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExpansion", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.Game", "Expansion")
+                        .WithMany()
+                        .HasForeignKey("ExpansionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.Match", "Match")
+                        .WithMany()
+                        .HasForeignKey("MatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Expansion");
+
+                    b.Navigation("Match");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExperiencePublication", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.MatchJournalEntry", "JournalEntry")
+                        .WithMany()
+                        .HasForeignKey("JournalEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("JournalEntry");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchJournalEntry", b =>
@@ -1078,6 +2010,47 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PersonalTag", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PhotoReport", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.MatchJournalEntry", "JournalEntry")
+                        .WithMany()
+                        .HasForeignKey("JournalEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "Reporter")
+                        .WithMany()
+                        .HasForeignKey("ReporterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("JournalEntry");
+
+                    b.Navigation("Reporter");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PublicationPhoto", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.MatchExperiencePublication", "Publication")
+                        .WithMany("Photos")
+                        .HasForeignKey("PublicationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Publication");
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.RefreshToken", b =>
                 {
                     b.HasOne("MeepleBoard.Domain.Entities.User", "User")
@@ -1087,6 +2060,25 @@ namespace MeepleBoard.Infra.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.UserBlock", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "Blocked")
+                        .WithMany()
+                        .HasForeignKey("BlockedId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "Blocker")
+                        .WithMany()
+                        .HasForeignKey("BlockerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Blocked");
+
+                    b.Navigation("Blocker");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.UserGameLibrary", b =>
@@ -1106,6 +2098,25 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("Game");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.UserReport", b =>
+                {
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "ReportedUser")
+                        .WithMany()
+                        .HasForeignKey("ReportedUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MeepleBoard.Domain.Entities.User", "Reporter")
+                        .WithMany()
+                        .HasForeignKey("ReporterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ReportedUser");
+
+                    b.Navigation("Reporter");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>
@@ -1175,6 +2186,11 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("UserGameLibraries");
                 });
 
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.GameResource", b =>
+                {
+                    b.Navigation("Reports");
+                });
+
             modelBuilder.Entity("MeepleBoard.Domain.Entities.GameSession", b =>
                 {
                     b.Navigation("Matches");
@@ -1189,6 +2205,18 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Navigation("JournalEntries");
 
                     b.Navigation("MatchPlayers");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.MatchExperiencePublication", b =>
+                {
+                    b.Navigation("Photos");
+
+                    b.Navigation("Reports");
+                });
+
+            modelBuilder.Entity("MeepleBoard.Domain.Entities.PersonalTag", b =>
+                {
+                    b.Navigation("Entries");
                 });
 
             modelBuilder.Entity("MeepleBoard.Domain.Entities.User", b =>

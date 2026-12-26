@@ -1,5 +1,6 @@
 ﻿using MeepleBoard.Domain.Entities;
 using MeepleBoard.Services.DTOs;
+using MeepleBoard.Services.Implementations;
 using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Mapping.Dtos;
 using Microsoft.AspNetCore.Authorization;
@@ -107,18 +108,45 @@ namespace MeepleBoardApi.Controllers
             var result =
                 await _authService.LoginAsync(
                     loginDto,
-                    deviceInfo);
+                    deviceInfo,
+                    HttpContext.Connection.RemoteIpAddress?.ToString());
+
+            if (!result.IsSuccess && result.Code == AuthService.TooManyAttemptsCode)
+            {
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    new
+                    {
+                        success = false,
+                        code = result.Code,
+                        message = result.Message
+                    });
+            }
+
+            if (!result.IsSuccess && result.Code == "account_suspended")
+            {
+                return StatusCode(
+                    StatusCodes.Status403Forbidden,
+                    new
+                    {
+                        success = false,
+                        code = result.Code,
+                        message = result.Message,
+                        suspendedUntil = result.SuspendedUntil
+                    });
+            }
 
             if (!result.IsSuccess)
             {
                 _logger.LogWarning(
-                    "Falha no login para o utilizador {Email}: {Message}",
-                    loginDto.Email,
+                    "Falha no login: {Message}",
                     result.Message);
 
                 return BadRequest(new
                 {
                     success = false,
+                    // ERR01: stable code (missing_credentials, invalid_credentials, email_not_confirmed).
+                    code = result.Code,
 
                     message =
                         result.Message
@@ -227,15 +255,7 @@ namespace MeepleBoardApi.Controllers
                 await _authService.ForgotPasswordAsync(
                     forgotPasswordDto);
 
-            if (!result.IsSuccess)
-            {
-                return BadRequest(result);
-            }
-
-            return Ok(new
-            {
-                Message = result.Message
-            });
+            return EmailRequestResult(result);
         }
 
         // ======================================================
@@ -288,6 +308,19 @@ namespace MeepleBoardApi.Controllers
                         dto.Email,
                         dto.IsMobile);
 
+            return EmailRequestResult(result);
+        }
+
+        // Recovery and resend: the same status and body whether or not the address has an account.
+        private IActionResult EmailRequestResult(AuthenticationResultDto result)
+        {
+            if (result.Code == AuthService.TooManyRequestsCode)
+            {
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    new { result.Message, result.Code });
+            }
+
             if (!result.IsSuccess)
             {
                 return BadRequest(result);
@@ -295,7 +328,8 @@ namespace MeepleBoardApi.Controllers
 
             return Ok(new
             {
-                Message = result.Message
+                result.Message,
+                result.Code
             });
         }
 
@@ -410,8 +444,21 @@ namespace MeepleBoardApi.Controllers
 
         [Authorize]
         [HttpPost("logout")]
-        public IActionResult Logout()
+        public async Task<IActionResult> Logout(
+            [FromBody] LogoutRequestDto? request,
+            [FromServices] IUserService userService,
+            CancellationToken cancellationToken)
         {
+            // Terminar sessão neste dispositivo: revoga o refresh token dele (só se for desta conta)
+            // e retira o token de push se ainda for o deste dispositivo. Responde igual em qualquer caso.
+            if (Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId))
+            {
+                if (!string.IsNullOrWhiteSpace(request?.RefreshToken))
+                    await _tokenService.RevokeTokenForUserAsync(request.RefreshToken, userId);
+
+                await userService.ClearPushTokenAsync(userId, request?.ExpoPushToken, cancellationToken);
+            }
+
             Response.Cookies.Delete(
                 "refreshToken");
 
@@ -423,12 +470,36 @@ namespace MeepleBoardApi.Controllers
         }
 
         // ======================================================
+        // LOGOUT FEITO SEM INTERNET
+        // ======================================================
+        //
+        // A app terminou a sessão sem rede e guardou só o hash do
+        // refresh token. Sem sessão: o hash não serve para renovar.
+        // Responde sempre 204, exista ou não o token.
+
+        [AllowAnonymous]
+        [HttpPost("offline-logout")]
+        public async Task<IActionResult> OfflineLogout(
+            [FromBody] OfflineLogoutDto? request,
+            [FromServices] IUserService userService,
+            CancellationToken cancellationToken)
+        {
+            var owner = await _tokenService.RevokeByHashAsync(request?.RefreshTokenHash ?? "");
+            if (owner is { } userId)
+                await userService.ClearPushTokenAsync(userId, request?.ExpoPushToken, cancellationToken);
+
+            return NoContent();
+        }
+
+        // ======================================================
         // LOGOUT ALL DEVICES
         // ======================================================
 
         [Authorize]
         [HttpPost("logout-all")]
-        public async Task<IActionResult> LogoutAll()
+        public async Task<IActionResult> LogoutAll(
+            [FromServices] IUserService userService,
+            CancellationToken cancellationToken)
         {
             var userIdString =
                 User.FindFirst(
@@ -443,6 +514,9 @@ namespace MeepleBoardApi.Controllers
                 return Unauthorized(
                     "Usuário não autenticado.");
             }
+
+            // Todos os tokens anteriores deixam de funcionar e o token de push sai (só desta conta).
+            await userService.EndAllSessionsAsync(userId, cancellationToken);
 
             var result =
                 await _tokenService

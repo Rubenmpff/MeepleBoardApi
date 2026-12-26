@@ -5,46 +5,52 @@ namespace MeepleBoard.Services.Interfaces
 {
     public interface IMatchService
     {
-        Task<IEnumerable<MatchDto>> GetAllAsync(int pageIndex = 0, int pageSize = 10, CancellationToken cancellationToken = default);
-        Task<MatchDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
+        Task<IEnumerable<MatchDto>> GetAllAsync(Guid viewerId, int pageIndex = 0, int pageSize = 10, CancellationToken cancellationToken = default);
+        Task<MatchDto?> GetByIdAsync(Guid id, Guid viewerId, CancellationToken cancellationToken = default);
+        Task<MatchShareCardDto?> GetShareCardAsync(Guid id, Guid viewerId, bool includeOrdinal, CancellationToken cancellationToken = default);
+        Task<WhoWinsDto> GetWhoWinsAsync(Guid gameId, Guid viewerId, CancellationToken cancellationToken = default);
         Task<IEnumerable<MatchDto>> GetByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
         Task<IEnumerable<MatchDto>> GetByGameIdAsync(Guid gameId, CancellationToken cancellationToken = default);
         Task<IEnumerable<MatchDto>> GetRecentMatchesAsync(int count, CancellationToken cancellationToken = default);
         Task<LastMatchDto?> GetLastMatchForUserAsync(Guid userId);
 
         /// <summary>
-        /// Historial de partidas de um utilizador para um jogo especÌfico.
+        /// Historial de partidas de um utilizador para um jogo espec√≠fico.
         /// </summary>
         Task<IEnumerable<MatchDto>> GetMatchHistoryByGameAsync(Guid gameId, Guid userId, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// AvaliaÁ„o pessoal mÈdia do utilizador para um jogo (0ñ10).
-        /// SÛ conta partidas oficiais (IsOfficialMode = true).
+        /// Avalia√ß√£o pessoal m√©dia do utilizador para um jogo (0¬ñ10).
+        /// Conta todas as tuas avalia√ß√µes desse jogo, incluindo partidas em modo n√£o oficial.
         /// </summary>
         Task<double?> GetUserRatingForGameAsync(Guid gameId, Guid userId, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Partidas com di·rio aberto onde o utilizador ainda n„o avaliou.
+        /// Partidas com di√°rio aberto onde o utilizador ainda n√£o avaliou.
         /// Usado no PendingJournalScreen.
         /// </summary>
         Task<IEnumerable<MatchDto>> GetPendingJournalMatchesAsync(Guid userId, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Fecha o di·rio de uma partida manualmente.
-        /// SÛ o criador da partida pode fechar.
-        /// ApÛs fechar, jogadores pendentes ainda podem avaliar.
+        /// Fecha o di√°rio de uma partida manualmente.
+        /// S√≥ o criador da partida pode fechar.
+        /// Ap√≥s fechar, jogadores pendentes ainda podem avaliar.
         /// </summary>
         Task CloseJournalAsync(Guid matchId, Guid userId, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// CriaÁ„o com regras:
+        /// Cria√ß√£o com regras:
         /// - Quick match: inclui sempre o utilizador autenticado nos players
-        /// - Session match: players tÍm de pertencer ‡ sess„o
+        /// - Session match: players t√™m de pertencer √† sess√£o
         /// </summary>
         Task<MatchDto> CreateAsync(CreateMatchDto dto, Guid authenticatedUserId, CancellationToken cancellationToken = default);
 
         Task<MatchDto> AddAsync(MatchDto matchDto, CancellationToken cancellationToken = default);
-        Task<int> UpdateAsync(MatchDto matchDto, CancellationToken cancellationToken = default);
-        Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default);
+
+        /// <summary>Corrects the duration and its method; only the match creator may do it.</summary>
+        Task UpdateDurationAsync(Guid matchId, Guid userId, int? minutes, string? method, CancellationToken cancellationToken = default);
+        Task UpdateExpansionsAsync(Guid matchId, Guid userId, IReadOnlyCollection<Guid> expansionIds, CancellationToken cancellationToken = default);
+        Task<int> UpdateAsync(MatchDto matchDto, Guid userId, CancellationToken cancellationToken = default);
+        Task<bool> DeleteAsync(Guid id, Guid userId, CancellationToken cancellationToken = default);
     }
 }

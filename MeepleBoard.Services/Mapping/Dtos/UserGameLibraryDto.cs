@@ -15,6 +15,9 @@ namespace MeepleBoard.Services.DTOs
         public double? AverageRating { get; set; }
         public int? MinPlayers { get; set; }
         public int? MaxPlayers { get; set; }
+        /// <summary>Catalogue playing time in minutes (BGG); null when unknown (never estimated).</summary>
+        public int? MinPlayTime { get; set; }
+        public int? MaxPlayTime { get; set; }
         public bool IsExpansion { get; set; }
         public bool IsCooperative { get; set; }
         public bool SupportsSoloMode { get; set; }
@@ -76,6 +79,9 @@ namespace MeepleBoard.Services.DTOs
         public double? AverageRating { get; set; }
         public int? MinPlayers { get; set; }
         public int? MaxPlayers { get; set; }
+        /// <summary>Catalogue playing time in minutes (BGG); null when unknown (never estimated).</summary>
+        public int? MinPlayTime { get; set; }
+        public int? MaxPlayTime { get; set; }
         public bool IsExpansion { get; set; }
         public bool IsCooperative { get; set; }
         public bool SupportsSoloMode { get; set; }
@@ -86,4 +92,9 @@ namespace MeepleBoard.Services.DTOs
         public GameLibraryStatus? Status { get; set; }
         public decimal? PricePaid { get; set; }
     }
+
+    /// <summary>A friend who has the game («Tenho»): only what the friends list already shows.</summary>
+    public sealed record GameFriendOwnerDto(Guid UserId, string UserName, string? ProfilePictureUrl);
+
+    public sealed record GameFriendOwnersDto(int Total, IReadOnlyList<GameFriendOwnerDto> Items);
 }

@@ -1,9 +1,8 @@
-﻿using AutoMapper;
-using MeepleBoard.Application.DTOs;
+using AutoMapper;
 using MeepleBoard.Domain.Entities;
 using MeepleBoard.Services.DTOs;
 
-namespace MeepleBoardApi.Services.Mapping.AutoMapper
+namespace MeepleBoard.Services.Mapping.AutoMapper
 {
     public class MappingEntityToDto : Profile
     {
@@ -20,12 +19,19 @@ namespace MeepleBoardApi.Services.Mapping.AutoMapper
 
             // --- Match ---
             CreateMap<Match, MatchDto>()
+                .ForMember(d => d.WinnerIds, o => o.MapFrom(s => s.MatchPlayers.Where(p => p.Outcome == "Win").Select(p => p.UserId)))
+                .ForMember(d => d.ResultPlayerIds, o => o.MapFrom(s => s.GameMode == "COMPETITIVE" ? s.MatchPlayers.Where(p => p.Outcome == s.Result && (s.Result == "Win" || s.Result == "Draw")).Select(p => p.UserId).ToList() : new List<Guid>()))
+                .ForMember(d => d.GameImageUrl, o => o.MapFrom(s => s.Game != null ? s.Game.ImageUrl : null))
                 .ForMember(d => d.GameName, o => o.MapFrom(s => s.Game != null ? s.Game.Name : "Jogo Desconhecido"))
                 .ForMember(d => d.WinnerName, o => o.MapFrom(s => s.Winner != null ? s.Winner.UserName : null))
                 .ForMember(d => d.Players, o => o.MapFrom(s => s.MatchPlayers))
+                // Filled by MatchService (separate read) and, for the viewer, from their diary.
+                .ForMember(d => d.Expansions, o => o.Ignore())
+                .ForMember(d => d.ExpansionIds, o => o.Ignore())
+                .ForMember(d => d.RatingDeferred, o => o.Ignore())
                 // ── Diário de partida ────────────────────────────────────────
                 .ForMember(d => d.PersonalRating, o => o.MapFrom(s => s.PersonalRating))
-                .ForMember(d => d.Notes, o => o.MapFrom(s => s.Notes))
+                .ForMember(d => d.Notes, o => o.Ignore())
                 .ForMember(d => d.Tags, o => o.MapFrom(s => s.Tags))
                 // ── Estado do diário ─────────────────────────────────────────
                 .ForMember(d => d.JournalStatus, o => o.MapFrom(s => s.JournalStatus.ToString()))
@@ -46,6 +52,8 @@ namespace MeepleBoardApi.Services.Mapping.AutoMapper
                 .ForMember(dest => dest.AverageRating, opt => opt.MapFrom(src => src.Game != null ? src.Game.AverageRating : null))
                 .ForMember(dest => dest.MinPlayers, opt => opt.MapFrom(src => src.Game != null ? src.Game.MinPlayers : null))
                 .ForMember(dest => dest.MaxPlayers, opt => opt.MapFrom(src => src.Game != null ? src.Game.MaxPlayers : null))
+                .ForMember(dest => dest.MinPlayTime, opt => opt.MapFrom(src => src.Game != null ? src.Game.MinPlayTime : null))
+                .ForMember(dest => dest.MaxPlayTime, opt => opt.MapFrom(src => src.Game != null ? src.Game.MaxPlayTime : null))
                 .ForMember(dest => dest.IsExpansion, opt => opt.MapFrom(src => src.Game != null && src.Game.IsExpansion))
                 .ForMember(dest => dest.IsCooperative, opt => opt.MapFrom(src => src.Game != null && src.Game.IsCooperative))
                 .ForMember(dest => dest.SupportsSoloMode, opt => opt.MapFrom(src => src.Game != null && src.Game.SupportsSoloMode));
@@ -65,21 +73,32 @@ namespace MeepleBoardApi.Services.Mapping.AutoMapper
                 .ForMember(d => d.UserName, o => o.MapFrom(s => s.User != null ? s.User.UserName : "Jogador Desconhecido"))
                 .ForMember(d => d.IsOrganizer, o => o.MapFrom(s => s.IsOrganizer))
                 .ForMember(d => d.Status, o => o.MapFrom(s => s.Status))
-                .ForMember(d => d.InvitedAt, o => o.MapFrom(s => s.InvitedAt))
-                .ForMember(d => d.RespondedAt, o => o.MapFrom(s => s.RespondedAt))
-                .ForMember(d => d.JoinedAt, o => o.MapFrom(s => s.JoinedAt))
-                .ForMember(d => d.LeftAt, o => o.MapFrom(s => s.LeftAt));
+                .ForMember(d => d.InvitedAt, o => o.MapFrom(s => SessionUtc(s.InvitedAt)))
+                .ForMember(d => d.RespondedAt, o => o.MapFrom(s => SessionUtc(s.RespondedAt)))
+                .ForMember(d => d.JoinedAt, o => o.MapFrom(s => SessionUtc(s.JoinedAt)))
+                .ForMember(d => d.LeftAt, o => o.MapFrom(s => SessionUtc(s.LeftAt)));
 
             // --- GameSession ---
             CreateMap<GameSession, GameSessionDto>()
                 .ForMember(d => d.OrganizerId, opt => opt.MapFrom(s => s.OrganizerId))
                 .ForMember(d => d.OrganizerUserName, opt => opt.MapFrom(s => s.Organizer != null ? s.Organizer.UserName : string.Empty))
-                .ForMember(d => d.ScheduledStartDate, opt => opt.MapFrom(s => s.ScheduledStartDate))
-                .ForMember(d => d.StartDate, opt => opt.MapFrom(s => s.StartDate))
-                .ForMember(d => d.EndDate, opt => opt.MapFrom(s => s.EndDate))
+                .ForMember(d => d.ScheduledStartDate, opt => opt.MapFrom(s => SessionUtc(s.ScheduledStartDate)))
+                .ForMember(d => d.ResponseDeadline, opt => opt.MapFrom(s => SessionUtc(s.ResponseDeadline)))
+                .ForMember(d => d.StartDate, opt => opt.MapFrom(s => SessionUtc(s.StartDate)))
+                .ForMember(d => d.EndDate, opt => opt.MapFrom(s => SessionUtc(s.EndDate)))
+                .ForMember(d => d.AutoCloseAt, opt => opt.MapFrom(s => SessionUtc(s.AutoCloseAt)))
+                .ForMember(d => d.LatestCloseAt, opt => opt.MapFrom(s => SessionUtc(s.LatestCloseAt)))
+                .ForMember(d => d.CloseTimeChosen, opt => opt.MapFrom(s => s.ClosesAt != null))
+                .ForMember(d => d.PlannedGameId, opt => opt.MapFrom(s => s.PlannedGameId))
+                .ForMember(d => d.PlannedGameName, opt => opt.MapFrom(s => s.PlannedGame != null ? s.PlannedGame.Name : null))
+                .ForMember(d => d.PlannedGameImageUrl, opt => opt.MapFrom(s => s.PlannedGame != null && s.PlannedGame.ImageUrl != "" ? s.PlannedGame.ImageUrl : null))
                 .ForMember(d => d.Status, opt => opt.MapFrom(s => s.Status))
                 .ForMember(d => d.Players, opt => opt.MapFrom(s => s.Players))
-                .ForMember(d => d.Matches, opt => opt.MapFrom(s => s.Matches));
+                .ForMember(d => d.Matches, opt => opt.MapFrom(s => s.Matches))
+                .ForMember(d => d.MatchCount, opt => opt.Ignore());
         }
+        // SQL datetime2 drops Kind; these session fields are stored in UTC.
+        private static DateTime SessionUtc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        private static DateTime? SessionUtc(DateTime? value) => value.HasValue ? SessionUtc(value.Value) : null;
     }
 }

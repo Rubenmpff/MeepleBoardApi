@@ -24,6 +24,11 @@ namespace MeepleBoard.Services.DTOs
         public int TotalMatches { get; set; }
         [Range(0, 100, ErrorMessage = "O score deve estar entre 0 e 100.")]
         public int? MeepleBoardScore { get; set; }
+        /// <summary>Ratings and distinct people behind the MeepleBoard rating (official matches, one per experience).</summary>
+        public int MeepleBoardRatingsCount { get; set; }
+        public int MeepleBoardRaters { get; set; }
+        /// <summary>Position in the MeepleBoard ranking; games with the same mean share it. Only in ranking responses.</summary>
+        public int? MeepleBoardRank { get; set; }
         /// <summary>
         /// Só preenchido na resposta do ranking PESSOAL (/game/rankings/mine) —
         /// a média das TUAS avaliações deste jogo, não misturada com a dos outros.
@@ -62,6 +67,13 @@ namespace MeepleBoard.Services.DTOs
         /// Complexidade média do jogo (weight do BGG, 1-5).
         /// </summary>
         public double? AverageWeight { get; set; }
+        /// <summary>Duração mínima e máxima em minutos, do BGG. Null quando o BGG não tem o dado.</summary>
+        public int? MinPlayTime { get; set; }
+        public int? MaxPlayTime { get; set; }
+        /// <summary>Idade mínima recomendada, do BGG. Null quando o BGG não tem o dado.</summary>
+        public int? MinAge { get; set; }
+        /// <summary>Tempo de jogo indicado pelo BGG (só na leitura do BGG; usado quando faltam mínimo e máximo).</summary>
+        public int? PlayingTime { get; set; }
         /// <summary>
         /// Indica se o jogo é cooperativo.
         /// Determinado pela mecânica "Cooperative Game" no BGG.

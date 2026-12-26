@@ -1,6 +1,7 @@
 ﻿using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Infra.Data.Context;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace MeepleBoard.Infra.Data.Repositories
@@ -70,29 +71,42 @@ namespace MeepleBoard.Infra.Data.Repositories
             /*
              * IMPORTANTE:
              * Esta query serve para obter CANDIDATOS locais.
-             * O ranking final é feito no GameService, juntamente com os resultados do BGG.
+             * O ranking final é feito no GameService, juntamente com os resultados
+             * provenientes do catálogo local de pesquisa.
              *
              * Evitamos OrderBy(Name) puro porque isso fazia resultados pouco relevantes
              * aparecerem antes de jogos muito mais conhecidos.
              *
-             * A ordem local agora favorece:
+             * Evitamos pesquisa contains ("%termo%") nesta tabela.
+             * Para pesquisa por prefixo de palavras internas usamos GameSearchToken
+             * através do catálogo local, que foi criado especificamente para esse caso.
+             *
+             * A ordem local favorece:
              * 1) nome exato
-             * 2) nome começa pelo termo
-             * 3) popularidade (UsersRatedCount)
-             * 4) nome, apenas como desempate previsível
+             * 2) popularidade (UsersRatedCount)
+             * 3) nome, apenas como desempate previsível
              */
-            return await _context.Games
-                .AsNoTracking()
-                .Where(g =>
-                    g.Name.StartsWith(searchTerm) ||
-                    g.Name.Contains(searchTerm))
-                .OrderByDescending(g => g.Name == searchTerm)
-                .ThenByDescending(g => g.Name.StartsWith(searchTerm))
-                .ThenByDescending(g => g.UsersRatedCount ?? 0)
-                .ThenBy(g => g.Name)
-                .Skip(safeOffset)
-                .Take(safeLimit)
-                .ToListAsync(cancellationToken);
+            try
+            {
+                return await _context.Games
+                    .AsNoTracking()
+                    .Where(g =>
+                        g.Name.StartsWith(searchTerm))
+                    .OrderByDescending(g => g.Name == searchTerm)
+                    .ThenByDescending(g => g.UsersRatedCount ?? 0)
+                    .ThenBy(g => g.Name)
+                    .Skip(safeOffset)
+                    .Take(safeLimit)
+                    .ToListAsync(cancellationToken);
+            }
+            catch (SqlException ex)
+                when (IsExpectedSqlCancellation(ex, cancellationToken))
+            {
+                throw new OperationCanceledException(
+                    "A pesquisa local de jogos foi cancelada porque o pedido deixou de ser atual.",
+                    ex,
+                    cancellationToken);
+            }
         }
 
         public async Task<IReadOnlyList<Game>> GetAllAsync(int pageIndex = 0, int pageSize = 10, CancellationToken cancellationToken = default)
@@ -108,6 +122,9 @@ namespace MeepleBoard.Infra.Data.Repositories
 
             return await query.ToListAsync(cancellationToken);
         }
+
+        public Task<int> CountAsync(CancellationToken cancellationToken = default)
+            => _context.Games.CountAsync(cancellationToken);
 
         public async Task<IReadOnlyList<Game>> GetPendingApprovalAsync(CancellationToken cancellationToken = default)
         {
@@ -168,20 +185,29 @@ namespace MeepleBoard.Infra.Data.Repositories
             var safeOffset = Math.Max(0, offset);
             var safeLimit = Math.Clamp(limit, 1, 100);
 
-            return await _context.Games
-                .AsNoTracking()
-                .Where(g =>
-                    g.BaseGameId == null &&
-                    g.BaseGameBggId == null &&
-                    (g.Name.StartsWith(searchTerm) ||
-                     g.Name.Contains(searchTerm)))
-                .OrderByDescending(g => g.Name == searchTerm)
-                .ThenByDescending(g => g.Name.StartsWith(searchTerm))
-                .ThenByDescending(g => g.UsersRatedCount ?? 0)
-                .ThenBy(g => g.Name)
-                .Skip(safeOffset)
-                .Take(safeLimit)
-                .ToListAsync(cancellationToken);
+            try
+            {
+                return await _context.Games
+                    .AsNoTracking()
+                    .Where(g =>
+                        g.BaseGameId == null &&
+                        g.BaseGameBggId == null &&
+                        g.Name.StartsWith(searchTerm))
+                    .OrderByDescending(g => g.Name == searchTerm)
+                    .ThenByDescending(g => g.UsersRatedCount ?? 0)
+                    .ThenBy(g => g.Name)
+                    .Skip(safeOffset)
+                    .Take(safeLimit)
+                    .ToListAsync(cancellationToken);
+            }
+            catch (SqlException ex)
+                when (IsExpectedSqlCancellation(ex, cancellationToken))
+            {
+                throw new OperationCanceledException(
+                    "A pesquisa local de jogos base foi cancelada porque o pedido deixou de ser atual.",
+                    ex,
+                    cancellationToken);
+            }
         }
 
         public async Task<List<Game>> SearchExpansionsByNameAsync(
@@ -197,20 +223,29 @@ namespace MeepleBoard.Infra.Data.Repositories
             var safeOffset = Math.Max(0, offset);
             var safeLimit = Math.Clamp(limit, 1, 100);
 
-            return await _context.Games
-                .AsNoTracking()
-                .Where(g =>
-                    (g.BaseGameId != null ||
-                     g.BaseGameBggId != null) &&
-                    (g.Name.StartsWith(searchTerm) ||
-                     g.Name.Contains(searchTerm)))
-                .OrderByDescending(g => g.Name == searchTerm)
-                .ThenByDescending(g => g.Name.StartsWith(searchTerm))
-                .ThenByDescending(g => g.UsersRatedCount ?? 0)
-                .ThenBy(g => g.Name)
-                .Skip(safeOffset)
-                .Take(safeLimit)
-                .ToListAsync(cancellationToken);
+            try
+            {
+                return await _context.Games
+                    .AsNoTracking()
+                    .Where(g =>
+                        (g.BaseGameId != null ||
+                         g.BaseGameBggId != null) &&
+                        g.Name.StartsWith(searchTerm))
+                    .OrderByDescending(g => g.Name == searchTerm)
+                    .ThenByDescending(g => g.UsersRatedCount ?? 0)
+                    .ThenBy(g => g.Name)
+                    .Skip(safeOffset)
+                    .Take(safeLimit)
+                    .ToListAsync(cancellationToken);
+            }
+            catch (SqlException ex)
+                when (IsExpectedSqlCancellation(ex, cancellationToken))
+            {
+                throw new OperationCanceledException(
+                    "A pesquisa local de expansões foi cancelada porque o pedido deixou de ser atual.",
+                    ex,
+                    cancellationToken);
+            }
         }
 
         #endregion Leitura de Dados
@@ -238,6 +273,37 @@ namespace MeepleBoard.Infra.Data.Repositories
         {
             _context.Games.Update(game);
             await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Recalculates the MeepleBoard rating of a game from the current data and stores the mean (0–100) and its counts.
+        /// Eligible: ratings of official matches, one per experience — diary entries of people still among the match
+        /// players, plus old ratings stored only on matches without diary entries. Individual ratings are only read.
+        /// </summary>
+        public Task<bool> RecomputeMeepleBoardRatingAsync(Guid gameId, CancellationToken cancellationToken = default)
+            => RecomputeMeepleBoardRating(_context, gameId, cancellationToken);
+
+        /// <summary>The one MeepleBoard rating rule; shared with account deletion so it runs inside that transaction.</summary>
+        internal static async Task<bool> RecomputeMeepleBoardRating(MeepleBoardDbContext _context, Guid gameId, CancellationToken cancellationToken)
+        {
+            var before = await _context.Games.AsNoTracking().Where(g => g.Id == gameId)
+                .Select(g => new { g.MeepleBoardScore, g.MeepleBoardRatingsCount, g.MeepleBoardRaters }).FirstOrDefaultAsync(cancellationToken)
+                ?? throw new KeyNotFoundException("Jogo não encontrado.");
+            var journal = await _context.MatchJournalEntries.AsNoTracking()
+                .Where(e => e.PersonalRating.HasValue && e.Match!.GameId == gameId && e.Match.IsOfficialMode && e.Match.MatchPlayers.Any(p => p.UserId == e.UserId))
+                .Select(e => new { Value = (double)e.PersonalRating!.Value, Who = (Guid?)e.UserId }).ToListAsync(cancellationToken);
+            var legacy = await _context.Matches.AsNoTracking()
+                .Where(m => m.GameId == gameId && m.IsOfficialMode && m.PersonalRating.HasValue && !m.JournalEntries.Any())
+                .Select(m => new { Value = m.PersonalRating!.Value, Who = m.CreatorId }).ToListAsync(cancellationToken);
+            var all = journal.Concat(legacy).ToList();
+            int? score = all.Count > 0 ? (int)Math.Round(all.Average(r => r.Value) * 10) : null; // same rounding as before
+            var raters = all.Select(r => r.Who ?? Guid.Empty).Distinct().Count();
+            var affected = await _context.Games.Where(g => g.Id == gameId).ExecuteUpdateAsync(s => s
+                .SetProperty(g => g.MeepleBoardScore, score)
+                .SetProperty(g => g.MeepleBoardRatingsCount, all.Count)
+                .SetProperty(g => g.MeepleBoardRaters, raters), cancellationToken);
+            if (affected == 0) throw new KeyNotFoundException("Jogo não encontrado.");
+            return before.MeepleBoardScore != score || before.MeepleBoardRatingsCount != all.Count || before.MeepleBoardRaters != raters;
         }
 
         public async Task DeleteAsync(Game game, CancellationToken cancellationToken = default)
@@ -277,41 +343,25 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .ToListAsync(cancellationToken);
         }
 
-        // 🏆 Média de todas as avaliações pessoais (diário) das partidas deste jogo.
-        // Devolve null se ainda não houver nenhuma avaliação.
-        public async Task<double?> GetAveragePersonalRatingAsync(Guid gameId, CancellationToken cancellationToken = default)
-        {
-            // Fonte principal: avaliações por jogador (MatchJournalEntry) — o fluxo normal.
-            var journalRatings = _context.MatchJournalEntries
-                .AsNoTracking()
-                .Where(e => e.PersonalRating.HasValue && e.Match!.GameId == gameId)
-                .Select(e => (double)e.PersonalRating!.Value);
-
-            // Fonte secundária (legado): partidas registadas antes de existir o espelho
-            // automático para o diário, onde a avaliação ficou só em Match.PersonalRating
-            // sem nenhum MatchJournalEntry associado. Assim que uma partida tiver pelo
-            // menos 1 entrada no diário, deixa de contar aqui (evita duplicar a mesma nota).
-            var legacyMatchRatings = _context.Matches
-                .AsNoTracking()
-                .Where(m => m.GameId == gameId && m.PersonalRating.HasValue && !m.JournalEntries.Any())
-                .Select(m => m.PersonalRating!.Value);
-
-            var ratings = await journalRatings.Concat(legacyMatchRatings).ToListAsync(cancellationToken);
-
-            return ratings.Count > 0 ? ratings.Average() : (double?)null;
-        }
+        /// <summary>Ranked games with a higher MeepleBoard mean: the position is this plus one, so ties share it.</summary>
+        public async Task<int> CountRankedAboveAsync(int score, CancellationToken cancellationToken = default)
+            => await _context.Games.AsNoTracking().CountAsync(g => g.IsApproved && g.MeepleBoardScore > score
+                && g.MeepleBoardRatingsCount >= Game.RankingMinRatings && g.MeepleBoardRaters >= Game.RankingMinRaters, cancellationToken);
 
         public async Task<(IReadOnlyList<Game> Items, int TotalCount)> GetRankedByMeepleBoardScoreAsync(
             int pageIndex, int pageSize, CancellationToken cancellationToken = default)
         {
             var query = _context.Games
                 .AsNoTracking()
-                .Where(g => g.IsApproved && g.MeepleBoardScore != null);
+                .Where(g => g.IsApproved && g.MeepleBoardScore != null
+                    && g.MeepleBoardRatingsCount >= Game.RankingMinRatings && g.MeepleBoardRaters >= Game.RankingMinRaters);
 
             var total = await query.CountAsync(cancellationToken);
 
+            // Same mean = same position (computed by the caller); counts and name only order the tie.
             var items = await query
                 .OrderByDescending(g => g.MeepleBoardScore)
+                .ThenByDescending(g => g.MeepleBoardRatingsCount)
                 .ThenBy(g => g.Name)
                 .Skip(pageIndex * pageSize)
                 .Take(pageSize)
@@ -386,5 +436,16 @@ namespace MeepleBoard.Infra.Data.Repositories
         }
 
         #endregion Funções Especiais para Jobs (Ranking, Atualizações, etc.)
+
+        private static bool IsExpectedSqlCancellation(
+            SqlException exception,
+            CancellationToken cancellationToken)
+        {
+            return cancellationToken.IsCancellationRequested &&
+                   exception.Message.Contains(
+                       "Operation cancelled by user",
+                       StringComparison.OrdinalIgnoreCase);
+        }
+
     }
 }

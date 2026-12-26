@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 
@@ -69,11 +69,29 @@ namespace MeepleBoard.Domain.Entities
 
         public int? MeepleBoardScore { get; private set; }
 
+        /// <summary>Ratings behind <see cref="MeepleBoardScore"/>: one per experience (participant and official match).</summary>
+        public int MeepleBoardRatingsCount { get; private set; }
+
+        /// <summary>Distinct people behind those ratings (old ratings without a known author count as one).</summary>
+        public int MeepleBoardRaters { get; private set; }
+
+        /// <summary>The ranking needs at least this many ratings from this many distinct people (official matches).</summary>
+        public const int RankingMinRatings = 5, RankingMinRaters = 3;
+
         public int? MinPlayers { get; private set; }
 
         public int? MaxPlayers { get; private set; }
 
         public bool IsCooperative { get; private set; } = false;
+
+        // Ficha do BGG: duração (minutos), idade mínima e complexidade (1–5). Null quando o BGG não tem o dado.
+        public int? MinPlayTime { get; private set; }
+
+        public int? MaxPlayTime { get; private set; }
+
+        public int? MinAge { get; private set; }
+
+        public double? AverageWeight { get; private set; }
 
         // ✅ Detetado a partir do BGG (mecânica "Legacy Game"/"Campaign / Battle Card Driven"
         // ou categoria "Campaign Games"). Usado para avisar o utilizador ao criar uma
@@ -100,6 +118,10 @@ namespace MeepleBoard.Domain.Entities
 
         [NotMapped]
         public bool IsExpansion => BaseGameId.HasValue || BaseGameBggId.HasValue;
+
+        /// <summary>True when this game is an expansion of the given base game (linked by id or by its BGG id).</summary>
+        public bool IsExpansionOf(Game baseGame) =>
+            Id != baseGame.Id && (BaseGameId == baseGame.Id || (BaseGameBggId.HasValue && BaseGameBggId == baseGame.BGGId));
 
         // ─── Métodos de atualização ───────────────────────────────────────────
 
@@ -337,6 +359,28 @@ namespace MeepleBoard.Domain.Entities
 
             if (updated)
                 SetUpdatedAt();
+        }
+
+        /// <summary>
+        /// Duração, idade e complexidade como o BGG as indica. O BGG usa 0 para «sem dado»:
+        /// nesses casos o campo fica vazio. Sem mínimo nem máximo, usa-se o tempo de jogo indicado.
+        /// </summary>
+        public void SetBggSheet(int? minPlayTime, int? maxPlayTime, int? playingTime, int? minAge, double? averageWeight)
+        {
+            static int? Known(int? value) => value is > 0 and < 100000 ? value : null;
+            var min = Known(minPlayTime);
+            var max = Known(maxPlayTime);
+            if (min == null && max == null) min = max = Known(playingTime);
+            if (min.HasValue && max.HasValue && min > max) (min, max) = (max, min);
+            var age = minAge is > 0 and < 100 ? minAge : null;
+            var weight = averageWeight is >= 1 and <= 5 ? Math.Round(averageWeight.Value, 2) : (double?)null;
+
+            if (MinPlayTime == min && MaxPlayTime == max && MinAge == age && AverageWeight == weight) return;
+            MinPlayTime = min;
+            MaxPlayTime = max;
+            MinAge = age;
+            AverageWeight = weight;
+            SetUpdatedAt();
         }
 
         private void SetUpdatedAt() => UpdatedAt = DateTime.UtcNow;

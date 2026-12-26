@@ -68,8 +68,8 @@ namespace MeepleBoardApi.Controllers
                 var created = await _campaignService.CreateAsync(dto, userId, ct);
                 return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         /// <summary>Atualiza nome e notas da campanha.</summary>
@@ -84,8 +84,9 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.UpdateAsync(id, dto, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         /// <summary>Marca como concluída.</summary>
@@ -98,11 +99,12 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.CompleteAsync(id, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
-        /// <summary>Abandona a campanha.</summary>
+        /// <summary>Abandona a campanha (só quem a gere, a partir de «Ativa»).</summary>
         [HttpPost("{id:guid}/abandon")]
         public async Task<ActionResult> Abandon(Guid id, CancellationToken ct)
         {
@@ -112,11 +114,12 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.AbandonAsync(id, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
-        /// <summary>Apaga a campanha (só o criador).</summary>
+        /// <summary>Apaga a campanha (só quem a gere).</summary>
         [HttpDelete("{id:guid}")]
         public async Task<ActionResult> Delete(Guid id, CancellationToken ct)
         {
@@ -126,8 +129,9 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.DeleteAsync(id, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
         // ── Membros ───────────────────────────────────────────────────────────
@@ -144,9 +148,10 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.InviteMemberAsync(id, dto.UserId, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         /// <summary>Responder ao convite (aceitar/recusar).</summary>
@@ -160,8 +165,8 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.RespondInviteAsync(id, userId, accept, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
         /// <summary>Remove um membro da campanha.</summary>
@@ -175,9 +180,9 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.RemoveMemberAsync(id, targetUserId, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
         /// <summary>Sair da campanha voluntariamente.</summary>
@@ -190,8 +195,8 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.LeaveCampaignAsync(id, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
         // ── Partidas ──────────────────────────────────────────────────────────
@@ -208,9 +213,26 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.AddMatchAsync(id, dto, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+        }
+
+        /// <summary>Corrige o título de um encontro (quem gere a campanha ou quem registou a partida).</summary>
+        [HttpPatch("{id:guid}/matches/{matchId:guid}")]
+        public async Task<ActionResult> UpdateEncounter(
+            Guid id, Guid matchId, [FromBody] UpdateCampaignEncounterDto dto, CancellationToken ct)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            try
+            {
+                await _campaignService.UpdateEncounterAsync(id, matchId, dto, User.GetUserId(), ct);
+                return NoContent();
+            }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
         }
 
         /// <summary>Remove uma partida da campanha.</summary>
@@ -224,7 +246,7 @@ namespace MeepleBoardApi.Controllers
                 await _campaignService.RemoveMatchAsync(id, matchId, userId, ct);
                 return NoContent();
             }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
         }
 
@@ -232,7 +254,7 @@ namespace MeepleBoardApi.Controllers
 
         /// <summary>
         /// Cria ou atualiza a entrada de diário do utilizador autenticado para uma partida.
-        /// Qualquer membro da campanha pode escrever a sua perspetiva.
+        /// Só participantes da partida podem escrever a sua própria contribuição.
         /// </summary>
         [HttpPut("matches/{matchId:guid}/journal")]
         public async Task<ActionResult<JournalEntryDto>> UpsertJournalEntry(
@@ -245,8 +267,10 @@ namespace MeepleBoardApi.Controllers
                 var entry = await _campaignService.UpsertJournalEntryAsync(matchId, dto, userId, ct);
                 return Ok(entry);
             }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            // A saved rating is closed: changing it is refused.
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
         }
 
@@ -255,8 +279,13 @@ namespace MeepleBoardApi.Controllers
         public async Task<ActionResult<IEnumerable<JournalEntryDto>>> GetJournalEntries(
             Guid matchId, CancellationToken ct)
         {
-            var entries = await _campaignService.GetJournalEntriesAsync(matchId, ct);
-            return Ok(entries);
+            try
+            {
+                var entries = await _campaignService.GetJournalEntriesAsync(matchId, User.GetUserId(), ct);
+                return Ok(entries);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (UnauthorizedAccessException) { return Forbid(); }
         }
 
         /// <summary>
@@ -286,10 +315,10 @@ namespace MeepleBoardApi.Controllers
                     matchId, userId, stream, file.FileName, ct);
                 return Ok(entry);
             }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
-            catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
         }
 
         /// <summary>Remove uma foto da entrada de diário do utilizador autenticado para esta partida.</summary>
@@ -303,8 +332,8 @@ namespace MeepleBoardApi.Controllers
                 var entry = await _campaignService.RemoveJournalPhotoAsync(matchId, userId, photoUrl, ct);
                 return Ok(entry);
             }
-            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-            catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
             catch (UnauthorizedAccessException) { return Forbid(); }
         }
     }

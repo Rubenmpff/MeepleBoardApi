@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace MeepleBoard.Domain.Entities
@@ -57,7 +57,7 @@ namespace MeepleBoard.Domain.Entities
 
         /// <summary>Avaliação pessoal desta partida (0–10, igual ao resto da app).</summary>
         [Range(0, 10)]
-        public int? PersonalRating { get; private set; }
+        public double? PersonalRating { get; private set; }
 
         /// <summary>Notas livres — momentos épicos, estratégias, história.</summary>
         [MaxLength(3000)]
@@ -97,12 +97,39 @@ namespace MeepleBoard.Domain.Entities
 
         // ── Métodos ───────────────────────────────────────────────────────────
 
-        public void Update(int? personalRating, string? notes, string? tags)
+        public static void ValidateRating(double? rating, bool required = false)
         {
-            if (personalRating.HasValue && (personalRating < 0 || personalRating > 10))
-                throw new ArgumentException("O rating deve estar entre 0 e 10.");
+            if (required && !rating.HasValue)
+                throw new ArgumentException("A tua avaliação é obrigatória antes de guardar a partida.");
+            if (rating.HasValue && (!double.IsFinite(rating.Value) || rating < 0 || rating > 10 || rating.Value * 2 != Math.Truncate(rating.Value * 2)))
+                throw new ArgumentException("A avaliação deve estar entre 0 e 10, em meios pontos.");
+        }
 
-            PersonalRating = personalRating;
+        /// <summary>
+        /// Notes and tags can always change. The rating is given once per experience: once saved it is closed —
+        /// a different value is refused, and sending none keeps the saved one.
+        /// </summary>
+        /// <summary>
+        /// «Avaliar depois» (decision C5): the person chose to rate later. The match stays in their pending ratings —
+        /// also after the diary closes — until they rate it; the rating is then saved once, as any other.
+        /// </summary>
+        public bool RatingDeferred { get; private set; }
+
+        public void DeferRating()
+        {
+            if (PersonalRating.HasValue) throw new InvalidOperationException("Esta partida já foi avaliada.");
+            RatingDeferred = true;
+            Touch();
+        }
+
+        public void Update(double? personalRating, string? notes, string? tags)
+        {
+            ValidateRating(personalRating);
+            if (PersonalRating.HasValue && personalRating.HasValue && personalRating != PersonalRating)
+                throw new InvalidOperationException("A tua avaliação desta partida já foi guardada e não pode ser alterada.");
+
+            PersonalRating ??= personalRating;
+            if (PersonalRating.HasValue) RatingDeferred = false;
             Notes = notes?.Trim();
             Tags = tags?.Trim();
             Touch();

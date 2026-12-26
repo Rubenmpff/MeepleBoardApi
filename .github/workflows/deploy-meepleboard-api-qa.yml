@@ -23,8 +23,37 @@ env:
   QA_SQL_DATABASE: MeepleBoardQA
 
 jobs:
+  # Isolated tests (no SQL, secrets or external services). Any failure stops the deploy.
+  test:
+    name: Test API
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Run test projects
+        shell: pwsh
+        run: |
+          $failed = @()
+          $projects = @(Get-ChildItem -Path tests -Directory | ForEach-Object { $_.FullName }) + @("tools/StatisticsChecks")
+          foreach ($project in $projects) {
+            Write-Host "::group::$project"
+            dotnet run --project $project --configuration Release --no-launch-profile
+            if ($LASTEXITCODE -ne 0) { $failed += $project }
+            Write-Host "::endgroup::"
+          }
+          if ($failed.Count -gt 0) { throw "Failed test projects: $($failed -join ', ')" }
+
   deploy:
     name: Build, Migrate and Deploy QA
+    needs: test
     if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 20

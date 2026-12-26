@@ -1,4 +1,4 @@
-﻿using MeepleBoard.Domain.Entities;
+using MeepleBoard.Domain.Entities;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -17,16 +17,25 @@ namespace MeepleBoard.Infra.Data.Context
                 QueryTrackingBehavior.TrackAll;
         }
 
+        public DbSet<FriendRankingPreference> FriendRankingPreferences => Set<FriendRankingPreference>();
+        public DbSet<FriendRankingMatchState> FriendRankingMatchStates => Set<FriendRankingMatchState>();
+        public DbSet<FriendRankingDeclaration> FriendRankingDeclarations => Set<FriendRankingDeclaration>();
+        public DbSet<FriendRankingContest> FriendRankingContests => Set<FriendRankingContest>();
+
         // ── Existentes ────────────────────────────────────────────────────────
         public DbSet<Game> Games { get; set; }
 
         // ── Catálogo leve para pesquisa ──────────────────────────────────────
         public DbSet<GameSearchCatalog> GameSearchCatalog { get; set; }
 
+        // ── Índice auxiliar por palavras para autocomplete ───────────────────
+        public DbSet<GameSearchToken> GameSearchTokens { get; set; }
+
         public DbSet<GameSession> GameSessions { get; set; }
         public DbSet<GameSessionPlayer> GameSessionPlayers { get; set; }
         public DbSet<Match> Matches { get; set; }
         public DbSet<MatchPlayer> MatchPlayers { get; set; }
+        public DbSet<MatchExpansion> MatchExpansions { get; set; }
         public DbSet<UserGameLibrary> UserGameLibraries { get; set; }
         public DbSet<RefreshToken> RefreshTokens { get; set; }
         public DbSet<EmailResendLog> EmailResendLogs { get; set; }
@@ -38,10 +47,25 @@ namespace MeepleBoard.Infra.Data.Context
         public DbSet<CampaignMatch> CampaignMatches { get; set; }
         public DbSet<MatchJournalEntry> MatchJournalEntries { get; set; }
 
+        // ── Recursos dos jogos (links externos) ──────────────────────────────
+        public DbSet<GameResource> GameResources { get; set; }
+        public DbSet<GameResourceReport> GameResourceReports { get; set; }
+        public DbSet<MatchExperiencePublication> MatchExperiencePublications { get; set; }
+        public DbSet<ExperienceReport> ExperienceReports { get; set; }
+        public DbSet<PublicationPhoto> PublicationPhotos { get; set; }
+        public DbSet<UserBlock> UserBlocks { get; set; }
+        public DbSet<UserReport> UserReports { get; set; }
+        public DbSet<PhotoReport> PhotoReports { get; set; }
+        public DbSet<LegalDocument> LegalDocuments { get; set; }
+        public DbSet<LegalAcceptance> LegalAcceptances { get; set; }
+        public DbSet<PersonalTag> PersonalTags { get; set; }
+        public DbSet<LibraryEntryTag> LibraryEntryTags { get; set; }
+
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+            modelBuilder.ConfigureFriendRankings();
 
             modelBuilder.ApplyConfigurationsFromAssembly(
                 typeof(MeepleBoardDbContext).Assembly
@@ -87,6 +111,38 @@ namespace MeepleBoard.Infra.Data.Context
 
                 b.Property(x => x.Tags)
                     .HasMaxLength(500);
+
+                // One match per draft and creator: a repeated or simultaneous save of the same draft cannot create a second one.
+                b.HasIndex(x => new { x.CreatorId, x.ClientRequestId })
+                    .IsUnique()
+                    .HasFilter("[ClientRequestId] IS NOT NULL");
+            });
+
+            // 7.4 personal tags: private to their owner. A tag is removed explicitly with the account (no cascade from the
+            // user, so there is one cascade path); links go with the collection entry or with the tag.
+            modelBuilder.Entity<PersonalTag>(b =>
+            {
+                b.HasKey(x => x.Id);
+                b.Property(x => x.Name).HasMaxLength(PersonalTag.MaxLength).IsRequired();
+                b.Property(x => x.NormalizedName).HasMaxLength(PersonalTag.MaxLength).IsRequired();
+                b.HasIndex(x => new { x.UserId, x.NormalizedName }).IsUnique();
+                b.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<LibraryEntryTag>(b =>
+            {
+                b.HasKey(x => new { x.LibraryEntryId, x.TagId });
+                b.HasIndex(x => x.TagId);
+                b.HasOne(x => x.LibraryEntry).WithMany().HasForeignKey(x => x.LibraryEntryId).OnDelete(DeleteBehavior.Cascade);
+                b.HasOne(x => x.Tag).WithMany(t => t.Entries).HasForeignKey(x => x.TagId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // Expansions used in a match: they go with the match; a game in use cannot be deleted.
+            modelBuilder.Entity<MatchExpansion>(b =>
+            {
+                b.HasKey(x => new { x.MatchId, x.ExpansionId });
+                b.HasIndex(x => x.ExpansionId);
+                b.HasOne(x => x.Match).WithMany().HasForeignKey(x => x.MatchId).OnDelete(DeleteBehavior.Cascade);
+                b.HasOne(x => x.Expansion).WithMany().HasForeignKey(x => x.ExpansionId).OnDelete(DeleteBehavior.Restrict);
             });
 
             modelBuilder.Entity<MatchPlayer>(b =>
@@ -197,6 +253,41 @@ namespace MeepleBoard.Infra.Data.Context
                  */
                 b.HasIndex(x => x.DetailsSyncedAt);
 
+                /*
+                 * Índice específico para o job de enriquecimento do catálogo.
+                 *
+                 * O job procura apenas registos ainda não enriquecidos e
+                 * prioriza os jogos mais conhecidos/relevantes.
+                 *
+                 * O filtro reduz o índice aos registos com:
+                 *
+                 *   DetailsSyncedAt IS NULL
+                 *
+                 * e a ordem das colunas acompanha a prioridade utilizada em
+                 * GetCandidatesForEnrichmentAsync:
+                 *
+                 *   RatingsCount DESC
+                 *   BggRank ASC
+                 *   AverageRating DESC
+                 *   Name ASC
+                 *   BggId ASC
+                 */
+                b.HasIndex(x => new
+                {
+                    x.RatingsCount,
+                    x.BggRank,
+                    x.AverageRating,
+                    x.Name,
+                    x.BggId
+                })
+                .HasFilter("[DetailsSyncedAt] IS NULL")
+                .IsDescending(
+                    true,
+                    false,
+                    true,
+                    false,
+                    false);
+
                 b.Property(x => x.Name)
                     .IsRequired()
                     .HasMaxLength(500);
@@ -225,6 +316,57 @@ namespace MeepleBoard.Infra.Data.Context
             });
 
             /* =========================================================
+               GAME SEARCH TOKEN
+            ========================================================== */
+
+            modelBuilder.Entity<GameSearchToken>(b =>
+            {
+                /*
+                 * Chave natural e compacta da tabela auxiliar.
+                 *
+                 * Um jogo só pode ter um token por posição lógica.
+                 * Evitamos assim um Guid adicional em centenas de milhares
+                 * de linhas e o índice extra que essa PK implicaria.
+                 */
+                b.HasKey(x => new
+                {
+                    x.BggId,
+                    x.Position
+                });
+
+                /*
+                 * Índice principal para pesquisa por início de palavra.
+                 *
+                 * Exemplo:
+                 * "gal" -> token "galaxy"
+                 *
+                 * BggId vem a seguir para permitir encontrar rapidamente
+                 * os jogos correspondentes aos tokens encontrados.
+                 */
+                b.HasIndex(x => new
+                {
+                    x.Token,
+                    x.BggId
+                });
+
+                /*
+                 * Não é necessário um índice separado em BggId:
+                 * a chave primária começa por BggId e já cobre esse acesso.
+                 */
+
+                b.Property(x => x.Token)
+                    .IsRequired()
+                    .HasMaxLength(100);
+
+                b.Property(x => x.Position)
+                    .IsRequired();
+
+                b.ToTable("GameSearchToken");
+            });
+
+
+
+            /* =========================================================
                GAME SESSION
             ========================================================== */
 
@@ -244,10 +386,91 @@ namespace MeepleBoard.Infra.Data.Context
                     .HasForeignKey(x => x.OrganizerId)
                     .OnDelete(DeleteBehavior.Restrict);
 
+                // Apagar um jogo não apaga sessões: o jogo previsto passa a «por definir».
+                b.HasOne(x => x.PlannedGame)
+                    .WithMany()
+                    .HasForeignKey(x => x.PlannedGameId)
+                    .OnDelete(DeleteBehavior.SetNull);
+
                 b.HasMany(x => x.Players)
                     .WithOne(p => p.Session)
                     .HasForeignKey(p => p.SessionId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<GameResource>(b =>
+            {
+                b.HasOne(r => r.Game).WithMany().HasForeignKey(r => r.GameId).OnDelete(DeleteBehavior.Cascade);
+                b.HasOne(r => r.SuggestedBy).WithMany().HasForeignKey(r => r.SuggestedById).OnDelete(DeleteBehavior.SetNull);
+                b.HasIndex(r => new { r.GameId, r.Status });
+            });
+
+            // One publication per diary entry, removed with it; reports go with the publication.
+            modelBuilder.Entity<MatchExperiencePublication>(b =>
+            {
+                b.HasOne(p => p.JournalEntry).WithMany().HasForeignKey(p => p.JournalEntryId).OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(p => p.JournalEntryId).IsUnique();
+            });
+
+            // Published photos go with the publication (and so with the diary entry); a photo deleted from the diary is removed
+            // here by the service, since the diary keeps its photos as references, not rows.
+            modelBuilder.Entity<PublicationPhoto>(b =>
+            {
+                b.HasOne(p => p.Publication).WithMany(p => p.Photos).HasForeignKey(p => p.PublicationId).OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(p => new { p.PublicationId, p.PhotoUrl }).IsUnique();
+            });
+
+            modelBuilder.Entity<ExperienceReport>(b =>
+            {
+                b.HasOne(r => r.Publication).WithMany(p => p.Reports).HasForeignKey(r => r.PublicationId).OnDelete(DeleteBehavior.Cascade);
+                b.HasOne(r => r.Reporter).WithMany().HasForeignKey(r => r.ReporterId).OnDelete(DeleteBehavior.Restrict);
+                b.HasIndex(r => new { r.PublicationId, r.ReporterId });
+            });
+
+            // C12/D8: published versions of the legal documents and who accepted which version, when.
+            modelBuilder.Entity<LegalDocument>(b =>
+            {
+                b.Property(x => x.Version).HasMaxLength(40).IsRequired();
+                b.Property(x => x.Title).HasMaxLength(120).IsRequired();
+                b.Property(x => x.Url).HasMaxLength(400).IsRequired();
+                b.HasIndex(x => new { x.Kind, x.Version }).IsUnique();
+            });
+            modelBuilder.Entity<LegalAcceptance>(b =>
+            {
+                b.Property(x => x.Version).HasMaxLength(40).IsRequired();
+                b.Property(x => x.Source).HasMaxLength(20).IsRequired();
+                b.HasOne<LegalDocument>().WithMany().HasForeignKey(x => x.LegalDocumentId).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(x => new { x.UserId, x.LegalDocumentId }).IsUnique();
+            });
+
+            modelBuilder.Entity<UserBlock>(b =>
+            {
+                b.HasKey(x => new { x.BlockerId, x.BlockedId });
+                b.HasOne(x => x.Blocker).WithMany().HasForeignKey(x => x.BlockerId).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne(x => x.Blocked).WithMany().HasForeignKey(x => x.BlockedId).OnDelete(DeleteBehavior.Restrict);
+                b.HasIndex(x => x.BlockedId);
+            });
+
+            modelBuilder.Entity<UserReport>(b =>
+            {
+                b.HasOne(r => r.Reporter).WithMany().HasForeignKey(r => r.ReporterId).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne(r => r.ReportedUser).WithMany().HasForeignKey(r => r.ReportedUserId).OnDelete(DeleteBehavior.Restrict);
+                b.HasIndex(r => new { r.ReportedUserId, r.ReporterId });
+            });
+
+            modelBuilder.Entity<PhotoReport>(b =>
+            {
+                b.HasOne(r => r.Reporter).WithMany().HasForeignKey(r => r.ReporterId).OnDelete(DeleteBehavior.Restrict);
+                b.HasOne(r => r.JournalEntry).WithMany().HasForeignKey(r => r.JournalEntryId).OnDelete(DeleteBehavior.Cascade);
+                b.HasIndex(r => new { r.JournalEntryId, r.ReporterId });
+            });
+
+            modelBuilder.Entity<GameResourceReport>(b =>
+            {
+                b.HasOne(r => r.Resource).WithMany(r => r.Reports).HasForeignKey(r => r.ResourceId).OnDelete(DeleteBehavior.Cascade);
+                b.HasOne(r => r.User).WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Restrict);
+                b.HasIndex(r => new { r.ResourceId, r.UserId });
             });
 
             modelBuilder.Entity<GameSessionPlayer>(b =>

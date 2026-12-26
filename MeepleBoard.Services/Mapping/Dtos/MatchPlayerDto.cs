@@ -21,7 +21,7 @@ namespace MeepleBoard.Services.DTOs
         /// <summary>
         /// Identificador do usuário (Obrigatório).
         /// </summary>
-        [Required(ErrorMessage = "O ID do usuário é obrigatório.")]
+        [Required(ErrorMessage = "O ID do utilizador é obrigatório.")]
         public Guid UserId { get; init; }
 
         /// <summary>
@@ -31,14 +31,15 @@ namespace MeepleBoard.Services.DTOs
         public string? UserName { get; init; }
 
         /// <summary>
-        /// Pontuação do jogador (Opcional, não pode ser negativa).
+        /// Pontuação do jogador (opcional, inteiro com sinal).
         /// </summary>
-        [Range(0, int.MaxValue, ErrorMessage = "A pontuação do jogador não pode ser negativa.")]
         public int? Score { get; init; }
 
         /// <summary>
         /// Indica se o jogador venceu a partida.
         /// </summary>
+        public string? Outcome { get; init; }
+
         public bool IsWinner { get; init; } = false;
 
         /// <summary>

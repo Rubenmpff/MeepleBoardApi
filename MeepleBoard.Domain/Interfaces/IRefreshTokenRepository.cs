@@ -8,7 +8,8 @@ namespace MeepleBoard.Domain.Interfaces
 
         Task AddAsync(RefreshToken token);
 
-        Task InvalidateTokenAsync(string token);
+        /// <summary>Revokes the token if it is still valid; false when it was already revoked (or does not exist).</summary>
+        Task<bool> InvalidateTokenAsync(string token);
 
         Task InvalidateAllTokensForUserAsync(Guid userId);
     }

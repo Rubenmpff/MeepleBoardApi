@@ -22,10 +22,36 @@ namespace MeepleBoard.Infra.Data.Repositories
         {
             return await _context.GameSessions
                 .AsNoTracking()
-                .Include(s => s.Organizer) // para OrganizerUserName
+                .Include(s => s.Organizer).Include(s => s.Players) // membership required for mine filtering
+                .Include(s => s.PlannedGame)
                                            // ⚠️ Não usar Include(s => s.Players) / Include(s => s.Matches) aqui
                 .OrderByDescending(s => s.StartDate)
                 .ToListAsync(ct);
+        }
+
+        public async Task<IReadOnlyList<GameSession>> GetMineAsync(Guid userId, CancellationToken ct = default)
+        {
+            // Filtered in SQL; the accounts give real names (anonymised ones keep their deleted: marker).
+            return await _context.GameSessions
+                .AsNoTracking()
+                .Where(s => s.OrganizerId == userId || s.Players.Any(p => p.UserId == userId))
+                .Include(s => s.Organizer)
+                .Include(s => s.Players).ThenInclude(p => p.User)
+                .Include(s => s.PlannedGame)
+                .AsSplitQuery()
+                .OrderByDescending(s => s.StartDate)
+                .ToListAsync(ct);
+        }
+
+        public async Task<Dictionary<Guid, int>> CountPlayedMatchesAsync(IReadOnlyCollection<Guid> sessionIds, Guid userId, CancellationToken ct = default)
+        {
+            if (sessionIds.Count == 0) return new Dictionary<Guid, int>();
+            return await _context.Matches
+                .AsNoTracking()
+                .Where(m => m.GameSessionId != null && sessionIds.Contains(m.GameSessionId.Value) && m.MatchPlayers.Any(p => p.UserId == userId))
+                .GroupBy(m => m.GameSessionId!.Value)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         }
 
         /// <summary>
@@ -36,10 +62,13 @@ namespace MeepleBoard.Infra.Data.Repositories
             return await _context.GameSessions
                 .AsNoTracking()
                 .Include(s => s.Organizer)
+                .Include(s => s.PlannedGame)
                 .Include(s => s.Players)
                     .ThenInclude(p => p.User)
-                .Include(s => s.Matches)
-                // se precisares depois: .ThenInclude(m => m.MatchPlayers).ThenInclude(mp => mp.User)
+                .Include(s => s.Matches).ThenInclude(m => m.Game)
+                .Include(s => s.Matches).ThenInclude(m => m.Winner)
+                .Include(s => s.Matches).ThenInclude(m => m.MatchPlayers).ThenInclude(mp => mp.User)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(s => s.Id == id, ct);
         }
 
@@ -50,6 +79,35 @@ namespace MeepleBoard.Infra.Data.Repositories
         {
             return await _context.GameSessions
                 .FirstOrDefaultAsync(s => s.Id == id, ct);
+        }
+
+        public async Task<GameSession?> GetByIdWithPlayersForUpdateAsync(Guid id, CancellationToken ct = default)
+        {
+            return await _context.GameSessions
+                .Include(s => s.Players)
+                .FirstOrDefaultAsync(s => s.Id == id, ct);
+        }
+
+        public async Task<IReadOnlyList<GameSession>> GetOpenForUpdateAsync(CancellationToken ct = default)
+        {
+            return await _context.GameSessions
+                .Include(s => s.Players)
+                .Where(s => s.EndDate == null && !s.IsCancelled)
+                .ToListAsync(ct);
+        }
+
+        public async Task<bool> SaveCloseAsync(GameSession session, CancellationToken ct = default)
+        {
+            if (session.EndDate is not { } end) throw new InvalidOperationException("A sessão não foi terminada.");
+            var automatic = session.ClosedAutomatically;
+            // One conditional UPDATE: the first close wins; a later one changes nothing.
+            var rows = await _context.GameSessions
+                .Where(s => s.Id == session.Id && s.EndDate == null && !s.IsCancelled)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.EndDate, end).SetProperty(s => s.ClosedAutomatically, automatic), ct);
+            var entry = _context.Entry(session);
+            if (rows == 1) { entry.State = EntityState.Unchanged; return true; }
+            await entry.ReloadAsync(ct);
+            return false;
         }
 
         public async Task AddAsync(GameSession session, CancellationToken ct = default)

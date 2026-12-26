@@ -1,9 +1,13 @@
-using AutoMapper;
+Ôªøusing AutoMapper;
 using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Enums;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Services.DTOs;
+using MeepleBoard.Services.ExternalServices.Interfaces;
 using MeepleBoard.Services.Interfaces;
+using Hangfire;
+using MeepleBoard.Services.Job;
+using Microsoft.Extensions.Logging;
 
 namespace MeepleBoard.Services.Implementations
 {
@@ -13,8 +17,21 @@ namespace MeepleBoard.Services.Implementations
         private readonly IMatchRepository _matchRepository;
         private readonly IMapper _mapper;
 
-        public UserService(IUserRepository userRepository, IMatchRepository matchRepository, IMapper mapper)
+        private readonly IPhotoStorageService? _photoStorageService;
+        private readonly ILogger<UserService>? _logger;
+        private readonly INotificationService? _notifications;
+        private readonly IBackgroundJobClient? _backgroundJobs;
+        // Waits between immediate storage attempts; a test may shorten them.
+        public static TimeSpan[] PhotoRetryDelays = [TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(1)];
+
+        public UserService(IUserRepository userRepository, IMatchRepository matchRepository, IMapper mapper,
+            IPhotoStorageService? photoStorageService = null, ILogger<UserService>? logger = null,
+            INotificationService? notifications = null, IBackgroundJobClient? backgroundJobs = null)
         {
+            _notifications = notifications;
+            _backgroundJobs = backgroundJobs;
+            _photoStorageService = photoStorageService;
+            _logger = logger;
             _userRepository = userRepository;
             _matchRepository = matchRepository;
             _mapper = mapper;
@@ -22,28 +39,26 @@ namespace MeepleBoard.Services.Implementations
 
         public async Task<UserDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
         {
-            if (id == Guid.Empty) throw new ArgumentException("ID inv·lido.");
+            if (id == Guid.Empty) throw new ArgumentException("ID inv√°lido.");
 
             var user = await _userRepository.GetByIdAsync(id, cancellationToken);
             if (user == null) return null;
 
             var userDto = _mapper.Map<UserDto>(user);
-            userDto.TotalGamesPlayed = await GetTotalGamesPlayedAsync(user.Id, cancellationToken);
-            userDto.TotalWins = await GetTotalWinsAsync(user.Id, cancellationToken);
+            await PopulateResultStatistics(userDto, cancellationToken);
 
             return userDto;
         }
 
         public async Task<UserDto?> GetByEmailAsync(string email, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(email)) throw new ArgumentException("O e-mail n„o pode estar vazio.");
+            if (string.IsNullOrWhiteSpace(email)) throw new ArgumentException("O e-mail n√£o pode estar vazio.");
 
             var user = await _userRepository.GetByEmailAsync(email, cancellationToken);
             if (user == null) return null;
 
             var userDto = _mapper.Map<UserDto>(user);
-            userDto.TotalGamesPlayed = await GetTotalGamesPlayedAsync(user.Id, cancellationToken);
-            userDto.TotalWins = await GetTotalWinsAsync(user.Id, cancellationToken);
+            await PopulateResultStatistics(userDto, cancellationToken);
 
             return userDto;
         }
@@ -55,8 +70,7 @@ namespace MeepleBoard.Services.Implementations
 
             foreach (var userDto in userDtos)
             {
-                userDto.TotalGamesPlayed = await GetTotalGamesPlayedAsync(userDto.Id, cancellationToken);
-                userDto.TotalWins = await GetTotalWinsAsync(userDto.Id, cancellationToken);
+                await PopulateResultStatistics(userDto, cancellationToken);
             }
 
             return userDtos;
@@ -78,7 +92,7 @@ namespace MeepleBoard.Services.Implementations
             if (userDto == null) throw new ArgumentNullException(nameof(userDto));
 
             var user = await _userRepository.GetByIdAsync(userDto.Id, cancellationToken);
-            if (user == null) throw new KeyNotFoundException("Usu·rio n„o encontrado.");
+            if (user == null) throw new KeyNotFoundException("Usu√°rio n√£o encontrado.");
 
             _mapper.Map(userDto, user);
             user.SetUpdatedAt();
@@ -87,33 +101,99 @@ namespace MeepleBoard.Services.Implementations
             await _userRepository.CommitAsync(cancellationToken);
         }
 
-        public async Task DeleteAsync(Guid id, CancellationToken cancellationToken = default)
+        public async Task DeleteAsync(Guid id, IReadOnlyDictionary<Guid, Guid>? campaignTransfers = null, CancellationToken cancellationToken = default)
         {
-            if (id == Guid.Empty) throw new ArgumentException("ID inv·lido.");
+            if (id == Guid.Empty) throw new ArgumentException("ID inv√°lido.");
 
             var user = await _userRepository.GetByIdAsync(id, cancellationToken);
-            if (user == null) throw new KeyNotFoundException("Usu·rio n„o encontrado.");
+            if (user == null || user.DeletedAt.HasValue) throw new KeyNotFoundException("Utilizador n√£o encontrado.");
 
-            await _userRepository.DeleteAsync(id, cancellationToken);
-            await _userRepository.CommitAsync(cancellationToken);
+            // Anonymised, not removed: shared matches keep their players (docs/proposta-eliminacao-conta.md in the app).
+            var result = await _userRepository.AnonymizeAsync(id, User.DeletedUserName(id), campaignTransfers, cancellationToken);
+
+            // Outside the transaction, and never able to undo it: the account is deleted whatever happens below.
+            if (result.CancelledSessionGuestTokens.Count > 0 && _notifications != null)
+            {
+                try { await _notifications.SendToManyAsync(result.CancelledSessionGuestTokens, "Sess√£o cancelada", "Uma sess√£o para a qual foste convidado foi cancelada.", new { type = "session_cancelled" }, cancellationToken); }
+                catch (Exception ex) { _logger?.LogWarning(ex, "Aviso de sess√£o cancelada n√£o enviado."); }
+            }
+            // Each new campaign manager is told; nothing to accept, and a failed push changes nothing.
+            if (_notifications != null)
+                foreach (var notice in result.NewManagers)
+                {
+                    var body = User.IsDeletedMarker(notice.CampaignName) ? "Passaste a gerir uma campanha." : $"Passaste a gerir a campanha \"{notice.CampaignName}\".";
+                    try { await _notifications.SendAsync(notice.Token, "Nova gest\u00e3o de campanha", body, new { type = "campaign_manager" }, cancellationToken); }
+                    catch (Exception ex) { _logger?.LogWarning(ex, "Aviso ao novo gestor de uma campanha n\u00e3o enviado."); }
+                }
+            if (_photoStorageService == null) return;
+            foreach (var photoUrl in result.PhotoUrls)
+                if (!await TryDeletePhotoAsync(_photoStorageService, photoUrl, cancellationToken))
+                {
+                    // Still failing: a background job keeps trying (Hangfire retries); the reference carries no identity.
+                    try { _backgroundJobs?.Enqueue<PhotoDeletionJob>(job => job.ExecuteAsync(photoUrl)); }
+                    catch (Exception ex) { _logger?.LogError(ex, "N√£o foi poss√≠vel agendar a remo√ß√£o de uma foto de uma conta eliminada."); }
+                }
+        }
+
+        public Task<AccountDeletionSummary?> GetDeletionSummaryAsync(Guid id, CancellationToken cancellationToken = default)
+            => _userRepository.GetDeletionSummaryAsync(id, cancellationToken);
+
+        // Three immediate attempts; storage answering ¬´not found¬ª counts as done.
+        private async Task<bool> TryDeletePhotoAsync(IPhotoStorageService storage, string photoUrl, CancellationToken cancellationToken)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try { await storage.DeleteAsync(photoUrl, cancellationToken); return true; }
+                catch (Exception ex) when (attempt < PhotoRetryDelays.Length)
+                {
+                    _logger?.LogWarning(ex, "Remo√ß√£o de foto falhou (tentativa {Attempt}); a repetir.", attempt + 1);
+                    await Task.Delay(PhotoRetryDelays[attempt], cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex, "Remo√ß√£o de foto falhou depois de {Attempts} tentativas; fica agendada.", attempt + 1);
+                    return false;
+                }
+            }
         }
 
         /// <summary>
         /// Atualiza o Expo Push Token do utilizador.
-        /// SÛ atualiza se o token for diferente do atual (evita writes desnecess·rios).
+        /// S√≥ atualiza se o token for diferente do atual (evita writes desnecess√°rios).
         /// </summary>
         public async Task UpdatePushTokenAsync(
             Guid userId, string expoPushToken, CancellationToken cancellationToken = default)
         {
-            if (userId == Guid.Empty) throw new ArgumentException("ID inv·lido.");
-            if (string.IsNullOrWhiteSpace(expoPushToken)) throw new ArgumentException("Token inv·lido.");
+            if (userId == Guid.Empty) throw new ArgumentException("ID inv√°lido.");
+            if (string.IsNullOrWhiteSpace(expoPushToken)) throw new ArgumentException("Token inv√°lido.");
 
             var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
-            if (user == null) throw new KeyNotFoundException("Utilizador n„o encontrado.");
+            if (user == null) throw new KeyNotFoundException("Utilizador n√£o encontrado.");
 
-            // SÛ guarda se o token mudou
+            // Um dispositivo, uma conta: mais ninguem recebe as notificacoes deste dispositivo.
+            await _userRepository.ReleaseExpoPushTokenAsync(expoPushToken.Trim(), userId, cancellationToken);
+
+            // S√≥ guarda se o token mudou
             user.SetExpoPushToken(expoPushToken);
 
+            await _userRepository.UpdateAsync(user, cancellationToken);
+            await _userRepository.CommitAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Terminar sessao: retira o token de push so se ainda for o deste dispositivo.
+        /// </summary>
+        public Task ClearPushTokenAsync(Guid userId, string? expoPushToken, CancellationToken cancellationToken = default)
+            => _userRepository.ClearExpoPushTokenAsync(userId, expoPushToken, cancellationToken);
+
+        /// <summary>
+        /// Terminar todas as sess√µes: tokens anteriores recusados e token de push retirado, s√≥ nesta conta.
+        /// </summary>
+        public async Task EndAllSessionsAsync(Guid userId, CancellationToken cancellationToken = default)
+        {
+            var user = await _userRepository.GetByIdAsync(userId, cancellationToken)
+                ?? throw new KeyNotFoundException("Utilizador n√£o encontrado.");
+            user.EndAllSessions(DateTime.UtcNow);
             await _userRepository.UpdateAsync(user, cancellationToken);
             await _userRepository.CommitAsync(cancellationToken);
         }
@@ -121,7 +201,7 @@ namespace MeepleBoard.Services.Implementations
         public async Task<UserDto> GetUserStatisticsAsync(Guid userId, CancellationToken cancellationToken = default)
         {
             var user = await GetByIdAsync(userId, cancellationToken);
-            if (user == null) throw new KeyNotFoundException("Usu·rio n„o encontrado.");
+            if (user == null) throw new KeyNotFoundException("Usu√°rio n√£o encontrado.");
             return user;
         }
 
@@ -134,29 +214,54 @@ namespace MeepleBoard.Services.Implementations
         private async Task<int> GetTotalWinsAsync(Guid userId, CancellationToken cancellationToken)
         {
             var matches = await _matchRepository.GetByUserIdAsync(userId, cancellationToken: cancellationToken);
-            return matches.Count(m => m.WinnerId == userId);
+            return matches.Count(m => m.MatchPlayers.Any(p => p.UserId == userId && p.Outcome == "Win"));
         }
 
-        private async Task<double> GetWinRateAsync(Guid userId, CancellationToken cancellationToken)
+        private async Task PopulateResultStatistics(UserDto dto, CancellationToken cancellationToken)
         {
-            int totalGames = await GetTotalGamesPlayedAsync(userId, cancellationToken);
-            int totalWins = await GetTotalWinsAsync(userId, cancellationToken);
-            return totalGames > 0 ? Math.Round((double)totalWins / totalGames * 100, 2) : 0;
+            var matches = await _matchRepository.GetByUserIdAsync(dto.Id, cancellationToken: cancellationToken);
+            var outcomes = matches.SelectMany(m => m.MatchPlayers.Where(p => p.UserId == dto.Id)).Select(p => p.Outcome).ToList();
+            dto.TotalGamesPlayed = matches.Count;
+            dto.TotalWins = outcomes.Count(o => o == "Win"); dto.TotalLosses = outcomes.Count(o => o == "Loss"); dto.TotalDraws = outcomes.Count(o => o == "Draw");
+            dto.KnownResultMatches = dto.TotalWins + dto.TotalLosses + dto.TotalDraws;
+            dto.MatchesWithoutResult = outcomes.Count(o => o == null || o == "Undefined");
+            dto.LegacyResultMatches = matches.Count(m => m.Result == null);
+            dto.WinRate = dto.KnownResultMatches > 0 ? Math.Round(100d * dto.TotalWins / dto.KnownResultMatches, 2) : null;
         }
 
         /// <summary>
-        /// Atualiza quem pode ver a coleÁ„o de jogos do utilizador.
+        /// Atualiza quem pode ver a cole√ß√£o de jogos do utilizador.
         /// </summary>
         public async Task UpdateLibraryPrivacyAsync(
             Guid userId, LibraryPrivacy privacy, CancellationToken cancellationToken = default)
         {
-            if (userId == Guid.Empty) throw new ArgumentException("ID inv·lido.");
+            if (userId == Guid.Empty) throw new ArgumentException("ID inv√°lido.");
 
             var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
-            if (user == null) throw new KeyNotFoundException("Utilizador n„o encontrado.");
+            if (user == null) throw new KeyNotFoundException("Utilizador n√£o encontrado.");
 
             user.SetLibraryPrivacy(privacy);
 
+            await _userRepository.UpdateAsync(user, cancellationToken);
+            await _userRepository.CommitAsync(cancellationToken);
+        }
+
+        /// <summary>NOT01: only the account itself chooses which kinds of notification it receives.</summary>
+        public async Task UpdateNotificationPreferencesAsync(Guid userId, UpdateNotificationPreferencesDto dto, CancellationToken cancellationToken = default)
+        {
+            if (userId == Guid.Empty) throw new ArgumentException("Invalid id.");
+            var user = await _userRepository.GetByIdAsync(userId, cancellationToken) ?? throw new KeyNotFoundException("User not found.");
+            user.SetNotificationPreferences(dto.Invitations, dto.FriendRequests, dto.MatchActivity);
+            await _userRepository.UpdateAsync(user, cancellationToken);
+            await _userRepository.CommitAsync(cancellationToken);
+        }
+
+        /// <summary>Only the account itself turns its contribution to community duration statistics on or off.</summary>
+        public async Task UpdateDurationSharingAsync(Guid userId, bool enabled, CancellationToken cancellationToken = default)
+        {
+            if (userId == Guid.Empty) throw new ArgumentException("Invalid id.");
+            var user = await _userRepository.GetByIdAsync(userId, cancellationToken) ?? throw new KeyNotFoundException("User not found.");
+            user.SetContributesDurationStats(enabled);
             await _userRepository.UpdateAsync(user, cancellationToken);
             await _userRepository.CommitAsync(cancellationToken);
         }

@@ -28,6 +28,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .Include(c => c.Game)
                 .Include(c => c.Creator)
                 .Include(c => c.Members)
+                .Include(c => c.CampaignMatches) // C-LIST01: the real number of encounters in the list
                 .Where(c =>
                     c.CreatorId == userId ||
                     c.Members.Any(m =>
@@ -46,6 +47,7 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .Include(c => c.Game)
                 .Include(c => c.Creator)
                 .Include(c => c.Members)
+                .Include(c => c.CampaignMatches)
                 .Where(c =>
                     c.GameId == gameId &&
                     (c.CreatorId == userId ||
@@ -80,6 +82,26 @@ namespace MeepleBoard.Infra.Data.Repositories
         }
 
         /// <summary>Para updates (com tracking ligado).</summary>
+        public async Task<CampaignLeaveOutcome> LeaveAsync(Guid campaignId, Guid userId, CancellationToken ct = default)
+        {
+            var strategy = _context.Database.CreateExecutionStrategy();
+            return await strategy.ExecuteAsync(async () =>
+            {
+                _context.ChangeTracker.Clear();
+                await using var transaction = await _context.Database.BeginTransactionAsync(ct);
+                var campaign = await _context.Campaigns.FromSqlInterpolated($"SELECT * FROM Campaigns WITH (UPDLOCK, ROWLOCK) WHERE Id = {campaignId}")
+                    .AsNoTracking().SingleOrDefaultAsync(ct);
+                if (campaign == null) return CampaignLeaveOutcome.NotFound;
+                if (campaign.CreatorId == userId) return CampaignLeaveOutcome.IsManager;
+                var member = await _context.CampaignMembers.SingleOrDefaultAsync(m => m.CampaignId == campaignId && m.UserId == userId, ct);
+                if (member == null || member.Status != CampaignMemberStatus.Accepted) return CampaignLeaveOutcome.NotMember;
+                member.Leave();
+                await _context.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                return CampaignLeaveOutcome.Left;
+            });
+        }
+
         public async Task<Campaign?> GetByIdForUpdateAsync(
             Guid id, CancellationToken ct = default)
         {
@@ -201,5 +223,8 @@ namespace MeepleBoard.Infra.Data.Repositories
             _context.MatchJournalEntries.Update(entry);
             return Task.CompletedTask;
         }
+
+        public Task RemovePublishedCopiesAsync(Guid journalEntryId, string photoUrl, CancellationToken ct = default)
+            => _context.PublicationPhotos.Where(p => p.Publication!.JournalEntryId == journalEntryId && p.PhotoUrl == photoUrl).ExecuteDeleteAsync(ct);
     }
 }

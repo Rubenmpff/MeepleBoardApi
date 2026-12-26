@@ -36,15 +36,31 @@ namespace MeepleBoardApi.Controllers
             }
             catch (UnauthorizedAccessException ex)
             {
-                return Forbid(ex.Message);
+                return StatusCode(StatusCodes.Status403Forbidden, new { Message = this.Of(ex) });
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
-            catch (Exception ex)
+        }
+
+        /// <summary>
+        /// Accepted friends who have this game («Tenho») and whose library the current user may see.
+        /// </summary>
+        [HttpGet("~/MeepleBoard/game/{gameId:guid}/friend-owners")]
+        public async Task<ActionResult<GameFriendOwnersDto>> GetFriendOwners(Guid gameId, CancellationToken cancellationToken)
+        {
+            try
             {
-                return StatusCode(500, new { Message = "Erro ao obter biblioteca.", Details = ex.Message });
+                return Ok(await _libraryService.GetFriendOwnersAsync(User.GetUserId(), gameId, cancellationToken));
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { Message = this.Of(ex) });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { Message = this.Of(ex) });
             }
         }
 
@@ -56,7 +72,7 @@ namespace MeepleBoardApi.Controllers
 
             try
             {
-                var played = await _libraryService.GetPlayedGamesAsync(userId, cancellationToken);
+                var played = await _libraryService.GetPlayedGamesAsync(User.GetUserId(), userId, cancellationToken);
 
                 if (played == null || !played.Any())
                     return NoContent();
@@ -65,11 +81,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao obter jogos jogados.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
 
@@ -92,19 +104,15 @@ namespace MeepleBoardApi.Controllers
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                return BadRequest(new { Message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return Conflict(new { Message = ex.Message });
+                return Conflict(new { Message = this.Of(ex) });
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao adicionar jogo.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
 
@@ -128,15 +136,11 @@ namespace MeepleBoardApi.Controllers
             }
             catch (ArgumentException ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                return BadRequest(new { Message = this.Of(ex) });
             }
             catch (InvalidOperationException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao atualizar jogo na biblioteca.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
 
@@ -156,11 +160,7 @@ namespace MeepleBoardApi.Controllers
             }
             catch (KeyNotFoundException ex)
             {
-                return NotFound(new { Message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { Message = "Erro ao remover jogo.", Details = ex.Message });
+                return NotFound(new { Message = this.Of(ex) });
             }
         }
     }

@@ -1,14 +1,19 @@
-﻿using AutoMapper;
+using AutoMapper;
+using Hangfire;
 using MeepleBoard.Domain.Entities;
+using MeepleBoard.Domain.Enums;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Interfaces;
+using MeepleBoard.Services.Job;
 using MeepleBoard.Services.Mapping.Dtos;
 
 namespace MeepleBoard.Services.Implementations
 {
     public class MatchService : IMatchService
     {
+        private readonly IBackgroundJobClient? _backgroundJobs;
+        private readonly GameImageRefreshRequests _imageRequests;
         private readonly IMatchRepository _matchRepository;
         private readonly IMatchPlayerRepository _matchPlayerRepository;
         private readonly IGameSessionRepository _gameSessionRepository;
@@ -20,6 +25,8 @@ namespace MeepleBoard.Services.Implementations
         private readonly IGameService _gameService;
         private readonly INotificationService _notificationService;
         private readonly IMapper _mapper;
+        private readonly IFriendshipRepository _friendships;
+        private readonly ICommunityRepository _community;
 
         public MatchService(
             IMatchRepository matchRepository,
@@ -32,8 +39,16 @@ namespace MeepleBoard.Services.Implementations
             IBGGService bggService,
             IGameService gameService,
             INotificationService notificationService,
-            IMapper mapper)
+            IMapper mapper,
+            IFriendshipRepository friendships,
+            ICommunityRepository community,
+            IBackgroundJobClient? backgroundJobs = null,
+            GameImageRefreshRequests? imageRequests = null)
         {
+            _backgroundJobs = backgroundJobs;
+            _imageRequests = imageRequests ?? new GameImageRefreshRequests();
+            _friendships = friendships;
+            _community = community;
             _matchRepository = matchRepository;
             _matchPlayerRepository = matchPlayerRepository;
             _gameSessionRepository = gameSessionRepository;
@@ -50,22 +65,23 @@ namespace MeepleBoard.Services.Implementations
         /* ── Leitura ─────────────────────────────────────────────────────────── */
 
         public async Task<IEnumerable<MatchDto>> GetAllAsync(
-            int pageIndex = 0, int pageSize = 10,
+            Guid viewerId, int pageIndex = 0, int pageSize = 10,
             CancellationToken cancellationToken = default)
         {
-            var matches = await _matchRepository.GetAllAsync(pageIndex, pageSize, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            if (viewerId == Guid.Empty) throw new UnauthorizedAccessException();
+            var matches = await _matchRepository.GetPageForUserAsync(viewerId, pageIndex, pageSize, cancellationToken);
+            return await WithExpansionsAsync(_mapper.Map<List<MatchDto>>(matches), cancellationToken);
         }
 
         public async Task<IEnumerable<MatchDto>> GetRecentMatchesAsync(
             int count, CancellationToken cancellationToken = default)
         {
             var matches = await _matchRepository.GetRecentMatchesSinceAsync(count, cancellationToken: cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            return await WithExpansionsAsync(_mapper.Map<List<MatchDto>>(matches), cancellationToken);
         }
 
         // ✅ Usa projecção directa — 1 linha SQL, sem carregar entidades
-        // ✅ Se imagem vazia, actualiza em background via BGG sem bloquear resposta
+        // ✅ Sem capa, pede-a ao BGG numa tarefa do Hangfire (GameImageRefreshJob), no máximo uma vez a cada 6 h por jogo
         public async Task<LastMatchDto?> GetLastMatchForUserAsync(Guid userId)
         {
             var result = await _matchRepository.GetLastMatchProjectionForUserAsync(userId, CancellationToken.None);
@@ -73,47 +89,106 @@ namespace MeepleBoard.Services.Implementations
 
             var imageUrl = result.Value.ImageUrl;
 
-            // Se não tem imagem, vai ao BGG buscar em background
-            if (string.IsNullOrWhiteSpace(imageUrl))
+            if (string.IsNullOrWhiteSpace(imageUrl) && result.Value.GameId is { } gameId
+                && _backgroundJobs != null && _imageRequests.TryClaim(gameId))
             {
-                _ = Task.Run(async () =>
+                try
                 {
-                    try
-                    {
-                        var game = await _gameRepository.GetByNameAsync(result.Value.Name, CancellationToken.None);
-                        if (game?.BGGId != null)
-                        {
-                            var bggGame = await _bggService.GetGameByIdAsync(
-                                game.BGGId.Value.ToString(), CancellationToken.None);
-                            if (!string.IsNullOrWhiteSpace(bggGame?.ImageUrl))
-                            {
-                                game.UpdateBggStats(null, bggGame.ImageUrl, null, null);
-                                await _gameRepository.UpdateAsync(game, CancellationToken.None);
-                                await _gameRepository.CommitAsync(CancellationToken.None);
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        // Silencioso — não bloqueia a resposta ao utilizador
-                    }
-                });
+                    _backgroundJobs.Enqueue<GameImageRefreshJob>(job => job.ExecuteAsync(gameId));
+                }
+                catch (Exception)
+                {
+                    // A fila indisponível nunca impede a resposta; o pedido volta a ser possível depois do intervalo.
+                }
             }
 
             return new LastMatchDto
             {
                 Name = result.Value.Name,
                 Date = result.Value.Date,
-                Winner = result.Value.Winner,
+                Winner = result.Value.Winner, GameMode = result.Value.GameMode, Result = result.Value.Result, WinnerNames = result.Value.WinnerNames,
                 ImageUrl = imageUrl,
             };
         }
 
         public async Task<MatchDto?> GetByIdAsync(
-            Guid id, CancellationToken cancellationToken = default)
+            Guid id, Guid viewerId, CancellationToken cancellationToken = default)
         {
             var match = await _matchRepository.GetByIdAsync(id, cancellationToken);
-            return match is null ? null : _mapper.Map<MatchDto>(match);
+            if (match == null) return null;
+            RequireParticipant(match, viewerId);
+            var dto = _mapper.Map<MatchDto>(match);
+            ApplyViewerExperience(dto, match.JournalEntries.FirstOrDefault(e => e.UserId == viewerId), match.JournalEntries.Count > 0, viewerId);
+            await WithExpansionsAsync(new[] { dto }, cancellationToken);
+            return dto;
+        }
+
+        public async Task<MatchShareCardDto?> GetShareCardAsync(Guid id, Guid viewerId, bool includeOrdinal,
+            CancellationToken cancellationToken = default)
+        {
+            var match = await _matchRepository.GetByIdAsync(id, cancellationToken);
+            if (match == null) return null;
+            RequireParticipant(match, viewerId);
+            int? ordinal = null;
+            if (includeOrdinal)
+            {
+                // This repository query is the complete, uncached personal history, not a page or current count.
+                var history = await _matchRepository.GetMatchHistoryByGameForUserAsync(match.GameId, viewerId, cancellationToken);
+                var ordered = history.OrderBy(m => m.MatchDate).ThenBy(m => m.CreatedAt)
+                    .ThenBy(m => m.Id.ToString("D"), StringComparer.Ordinal).ToList();
+                var index = ordered.FindIndex(m => m.Id == id);
+                if (index < 0) throw new KeyNotFoundException("Partida indisponível no teu histórico.");
+                match = ordered[index]; // same read as the ordinal, including any date correction
+                RequireParticipant(match, viewerId);
+                ordinal = index + 1;
+            }
+            var own = match.MatchPlayers.Single(p => p.UserId == viewerId);
+            var outcome = match.Result != null && match.GameMode is "SOLO" or "COOPERATIVE" or "COMPETITIVE"
+                ? own.Outcome : null;
+            var expansions = (await _matchRepository.GetExpansionsAsync(new[] { match.Id }, cancellationToken))
+                .Select(r => r.Expansion!.Name).OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList();
+            return new(match.Game!.Name, match.MatchDate, match.GameMode,
+                outcome is "Win" or "Loss" or "Draw" ? outcome : "Undefined", own.Score,
+                match.DurationInMinutes, match.DurationMethod?.ToString(), ordinal, expansions);
+        }
+
+        /// <summary>«Quem ganha» (C8) over the viewer's matches of this game; see WhoWinsDto for the rules.</summary>
+        public async Task<WhoWinsDto> GetWhoWinsAsync(Guid gameId, Guid viewerId, CancellationToken cancellationToken = default)
+        {
+            var history = await _matchRepository.GetMatchHistoryByGameForUserAsync(gameId, viewerId, cancellationToken);
+            int competitive = 0, decided = 0, draws = 0, shared = 0, cooperative = 0, coopWins = 0, solo = 0, soloWins = 0, undefinedCount = 0, legacy = 0;
+            var people = new Dictionary<Guid, (string Name, int Wins, int Matches)>();
+            foreach (var m in history)
+            {
+                if (m.Result == null) { legacy++; continue; }
+                if (m.Result == "Undefined") { undefinedCount++; continue; }
+                switch (m.GameMode)
+                {
+                    case "COMPETITIVE":
+                        competitive++;
+                        if (m.Result == "Draw") draws++; else if (m.Result == "Win") decided++;
+                        var winners = m.Result == "Win" ? m.MatchPlayers.Where(p => p.Outcome == "Win").Select(p => p.UserId).ToHashSet() : new HashSet<Guid>();
+                        if (winners.Count > 1) shared++;
+                        foreach (var p in m.MatchPlayers)
+                        {
+                            var current = people.TryGetValue(p.UserId, out var v) ? v : (p.User?.UserName ?? "Jogador Desconhecido", 0, 0);
+                            people[p.UserId] = (current.Item1, current.Item2 + (winners.Contains(p.UserId) ? 1 : 0), current.Item3 + 1);
+                        }
+                        break;
+                    case "COOPERATIVE":
+                        cooperative++; if (m.Result == "Win") coopWins++;
+                        break;
+                    case "SOLO":
+                        solo++; if (m.Result == "Win") soloWins++;
+                        break;
+                    default:
+                        legacy++;
+                        break;
+                }
+            }
+            var players = people.Select(kv => new WhoWinsPlayerDto(kv.Key, kv.Value.Name, kv.Value.Wins, kv.Value.Matches))
+                .OrderByDescending(p => p.Wins).ThenByDescending(p => p.Matches).ThenBy(p => p.UserName, StringComparer.CurrentCultureIgnoreCase).ToList();
+            return new WhoWinsDto(history.Count, competitive, decided, draws, shared, cooperative, coopWins, solo, soloWins, undefinedCount, legacy, players);
         }
 
         public async Task<IEnumerable<MatchDto>> GetByUserIdAsync(
@@ -121,7 +196,7 @@ namespace MeepleBoard.Services.Implementations
         {
             await ValidateUserExistsAsync(userId, cancellationToken);
             var matches = await _matchRepository.GetByUserIdAsync(userId, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            return await WithExpansionsAsync(_mapper.Map<List<MatchDto>>(matches), cancellationToken);
         }
 
         public async Task<IEnumerable<MatchDto>> GetByGameIdAsync(
@@ -129,7 +204,7 @@ namespace MeepleBoard.Services.Implementations
         {
             await ValidateGameExistsAsync(gameId, cancellationToken);
             var matches = await _matchRepository.GetByGameIdAsync(gameId, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            return await WithExpansionsAsync(_mapper.Map<List<MatchDto>>(matches), cancellationToken);
         }
 
         // ✅ Usa projecção directa no repositório
@@ -139,7 +214,34 @@ namespace MeepleBoard.Services.Implementations
             if (gameId == Guid.Empty) throw new ArgumentException("ID do jogo inválido.");
             if (userId == Guid.Empty) throw new ArgumentException("ID do utilizador inválido.");
             var matches = await _matchRepository.GetMatchHistoryByGameForUserAsync(gameId, userId, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            var result = _mapper.Map<List<MatchDto>>(matches);
+            foreach (var item in result)
+            {
+                var ownEntry = await _campaignRepository.GetJournalEntryAsync(item.Id, userId, cancellationToken);
+                item.PersonalNotes = ownEntry?.Notes;
+                var anyEntry = ownEntry != null || (await _campaignRepository.GetJournalEntriesForMatchAsync(item.Id, cancellationToken)).Count > 0;
+                ApplyViewerExperience(item, ownEntry, anyEntry, userId);
+            }
+            return await WithExpansionsAsync(result, cancellationToken);
+        }
+
+        /// <summary>
+        /// The rating and tags of a match DTO are the viewer's own, from the viewer's diary — never those of whoever registered
+        /// the match. Old matches stored a rating and tags on the match itself: they are the viewer's only when the viewer
+        /// registered it (confirmed authorship) and the match has no diary entry at all — the same rule as the MeepleBoard
+        /// average (GameRepository.RecomputeMeepleBoardRating); otherwise there is no rating («Ainda não avaliaste»).
+        /// Zero stays a rating. Averages are calculated elsewhere and are not affected.
+        /// </summary>
+        public static void ApplyViewerExperience(MatchDto dto, MatchJournalEntry? ownEntry, bool anyEntry, Guid viewerId)
+        {
+            if (ownEntry != null)
+            {
+                dto.PersonalRating = ownEntry.PersonalRating; dto.Tags = ownEntry.Tags;
+                dto.RatingDeferred = ownEntry.RatingDeferred && !ownEntry.PersonalRating.HasValue;
+                return;
+            }
+            if (!anyEntry && dto.CreatorId is { } creator && creator == viewerId) return; // legacy value, written by the viewer
+            dto.PersonalRating = null; dto.Tags = null;
         }
 
         // ✅ Usa projecção directa — só busca ratings na BD, calcula média no serviço
@@ -160,7 +262,10 @@ namespace MeepleBoard.Services.Implementations
         {
             if (userId == Guid.Empty) throw new ArgumentException("ID do utilizador inválido.");
             var matches = await _matchRepository.GetPendingJournalMatchesForUserAsync(userId, cancellationToken);
-            return _mapper.Map<IEnumerable<MatchDto>>(matches);
+            var result = _mapper.Map<List<MatchDto>>(matches);
+            foreach (var (dto, match) in result.Zip(matches))
+                ApplyViewerExperience(dto, match.JournalEntries.FirstOrDefault(e => e.UserId == userId), match.JournalEntries.Count > 0, userId);
+            return await WithExpansionsAsync(result, cancellationToken);
         }
 
         public async Task CloseJournalAsync(
@@ -172,8 +277,7 @@ namespace MeepleBoard.Services.Implementations
             var match = await _matchRepository.GetByIdAsync(matchId, cancellationToken);
             if (match == null) throw new KeyNotFoundException("Partida não encontrada.");
 
-            if (!match.MatchPlayers.Any(p => p.UserId == userId))
-                throw new UnauthorizedAccessException("Não és jogador desta partida.");
+            RequireCreator(match, userId);
 
             match.CloseJournal();
             await _matchRepository.UpdateAsync(match, cancellationToken);
@@ -191,8 +295,8 @@ namespace MeepleBoard.Services.Implementations
                 foreach (var pid in pendingPlayerIds)
                 {
                     var player = await _userRepository.GetByIdAsync(pid, cancellationToken);
-                    if (player != null && !string.IsNullOrWhiteSpace(player.ExpoPushToken))
-                        tokens.Add(player.ExpoPushToken);
+                    if (player?.PushTokenFor(NotificationKind.MatchActivity) is string token)
+                        tokens.Add(token);
                 }
                 if (tokens.Count > 0)
                     await _notificationService.NotifyMatchJournalClosedAsync(
@@ -210,7 +314,35 @@ namespace MeepleBoard.Services.Implementations
             if (authenticatedUserId == Guid.Empty)
                 throw new ArgumentException("Utilizador autenticado inválido.");
 
-            var game = await ValidateOrFetchGameAsync(dto.GameId, dto.GameName, cancellationToken);
+            // The rating is given now, or deliberately left for later («Avaliar depois», C5) — never both, never neither.
+            var ratingDeferred = dto.RatingDeferred == true;
+            if (ratingDeferred && dto.PersonalRating.HasValue)
+                throw new ArgumentException("Avalia agora ou deixa para depois, não as duas coisas.");
+            MatchJournalEntry.ValidateRating(dto.PersonalRating, required: !ratingDeferred);
+
+            // Idempotency: the same draft saved again (lost response, retry, double tap) returns the match already stored.
+            string? fingerprint = null;
+            if (dto.ClientRequestId is Guid requestKey)
+            {
+                if (requestKey == Guid.Empty) throw new ArgumentException("Chave do pedido inválida.");
+                fingerprint = MatchRequestFingerprint.Of(dto);
+                var replay = await ReplayAsync(requestKey, fingerprint, authenticatedUserId, cancellationToken);
+                if (replay != null) return replay;
+            }
+            if (dto.GameSessionId.HasValue && dto.IsSoloGame)
+                throw new ArgumentException("Não são permitidas partidas Solo dentro de sessões.");
+
+            // Validate before game lookup/import or any repository write.
+            // Keep legacy PlayerIds normalization; score entries must be unambiguous.
+            var scores = new Dictionary<Guid, int?>();
+            foreach (var entry in dto.PlayerScores ?? new List<CreateMatchPlayerScoreDto>())
+            {
+                if (entry == null || entry.UserId == Guid.Empty ||
+                    dto.PlayerIds == null || !dto.PlayerIds.Contains(entry.UserId))
+                    throw new ArgumentException("A pontuação deve pertencer a um participante indicado em PlayerIds.");
+                if (!scores.TryAdd(entry.UserId, entry.Score))
+                    throw new ArgumentException("Não pode existir mais de uma pontuação para o mesmo participante.");
+            }
 
             var playerIds = (dto.PlayerIds ?? new List<Guid>())
                 .Where(x => x != Guid.Empty)
@@ -220,23 +352,53 @@ namespace MeepleBoard.Services.Implementations
             if (playerIds.Count == 0)
                 throw new ArgumentException("A partida deve ter pelo menos um jogador.");
 
-            if (dto.GameSessionId is null)
-            {
-                if (!playerIds.Contains(authenticatedUserId))
-                    playerIds.Add(authenticatedUserId);
+            // Quick registration includes the authenticated actor; session registration must select them.
+            if (dto.GameSessionId is null && !playerIds.Contains(authenticatedUserId))
+                playerIds.Add(authenticatedUserId);
+
+            if (!dto.IsSoloGame && playerIds.Count < 2)
+                throw new ArgumentException("Uma partida competitiva exige pelo menos dois participantes distintos.");
+
+            var outcomes = dto.Result == null ? null : MatchOutcomeRules.Resolve(dto.GameMode, dto.Result, playerIds,
+                dto.ResultPlayerIds, dto.SharedVictoryAllowed == true, dto.GameSessionId.HasValue);
+            if (outcomes != null && dto.IsSoloGame != (dto.GameMode == "SOLO")) throw new ArgumentException("O modo e a indicação Solo devem ser coerentes.");
+            if (outcomes != null && dto.WinnerId.HasValue) {
+                var wins = outcomes.Where(p => p.Value == "Win").Select(p => p.Key).ToList();
+                if (dto.GameMode == "COOPERATIVE" || wins.Count != 1 || wins[0] != dto.WinnerId) throw new ArgumentException("O vencedor individual é incompatível com o resultado indicado.");
             }
-            else
+
+            var scoresEnabled = dto.ScoresEnabled ?? scores.Values.Any(score => score.HasValue);
+            if (dto.ScoresEnabled == false && scores.Count > 0)
+                throw new ArgumentException("Uma partida sem pontuação não pode enviar valores.");
+            if (scoresEnabled && playerIds.Any(id => !scores.TryGetValue(id, out var score) || !score.HasValue))
+                throw new ArgumentException("Indica uma pontuação válida para todos os jogadores.");
+
+            // Text other people see; who may play together (blocks; friends or campaign members outside sessions).
+            Calculators.ContentFilter.Require(dto.ScoreSummary, dto.Location);
+            await MatchCompany.RequireNoBlockAsync(_community, playerIds, cancellationToken);
+            if (dto.GameSessionId is null)
+                await MatchCompany.RequireOutsideSessionAsync(authenticatedUserId, playerIds, dto.CampaignId, _friendships, _campaignRepository, cancellationToken);
+
+            var game = await ValidateOrFetchGameAsync(dto.GameId, dto.GameName, cancellationToken);
+            var expansionIds = await ValidateExpansionsAsync(game, dto.ExpansionIds, cancellationToken);
+            var encounter = await ValidateEncounterAsync(dto, game, authenticatedUserId, cancellationToken);
+
+            if (dto.GameSessionId is not null)
             {
                 var sessionId = dto.GameSessionId.Value;
                 var session = await _gameSessionRepository.GetByIdWithDetailsAsync(sessionId, cancellationToken);
                 if (session == null) throw new KeyNotFoundException("Sessão não encontrada.");
 
+                // A forgotten match in an ended session (SESS-ESQ01): dated within the session.
+                if (session.Status == "Closed" && session.CanRegisterMatches()
+                    && (dto.MatchDate.ToUniversalTime() < session.ScheduledStartDate.AddHours(-1) || dto.MatchDate.ToUniversalTime() > session.EndDate!.Value))
+                    throw new ArgumentException("A partida esquecida tem de ter a data e a hora da sessão.");
                 if (!session.CanRegisterMatches())
                 {
                     var reason = session.Status switch
                     {
                         "Upcoming" => "A sessão ainda não está ativa: precisa de pelo menos 1 convidado confirmado, além de ti.",
-                        "Closed" => "Esta sessão já foi encerrada e não aceita novas partidas.",
+                        "Closed" => "Esta sessão terminou há mais de 48 horas e já não aceita partidas.",
                         "Cancelled" => "Esta sessão foi cancelada.",
                         _ => "Esta sessão não aceita novas partidas neste momento.",
                     };
@@ -266,7 +428,7 @@ namespace MeepleBoard.Services.Implementations
                         "O utilizador autenticado tem de participar no match da sessão.");
             }
 
-            if (!dto.IsSoloGame)
+            if (outcomes == null && !dto.IsSoloGame)
             {
                 if (!dto.WinnerId.HasValue || dto.WinnerId.Value == Guid.Empty)
                     throw new ArgumentException("O vencedor é obrigatório em partidas multiplayer.");
@@ -275,16 +437,19 @@ namespace MeepleBoard.Services.Implementations
             }
 
             var match = new Match(game.Id, dto.MatchDate, dto.GameSessionId);
+            match.SetCreator(authenticatedUserId);
+            if (dto.ClientRequestId is Guid key) match.SetClientRequest(key, fingerprint!);
             match.UpdateMatchDetails(dto.Location, dto.ScoreSummary, dto.DurationInMinutes);
+            if (dto.DurationMethod != null) match.SetDuration(dto.DurationInMinutes, ParseDurationMethod(dto.DurationMethod));
             match.SetSoloGame(dto.IsSoloGame);
 
-            if (dto.WinnerId.HasValue && dto.WinnerId.Value != Guid.Empty)
-                match.SetWinner(dto.WinnerId);
+            if (outcomes != null) match.SetExplicitResult(dto.GameMode!, dto.Result!, dto.SharedVictoryAllowed == true, outcomes);
+            else if (dto.WinnerId.HasValue && dto.WinnerId.Value != Guid.Empty) match.SetWinner(dto.WinnerId);
 
             if (dto.PersonalRating.HasValue ||
                 !string.IsNullOrWhiteSpace(dto.Notes) ||
                 !string.IsNullOrWhiteSpace(dto.Tags))
-                match.SetJournalData(dto.PersonalRating, dto.Notes, dto.Tags);
+                match.SetJournalData(dto.PersonalRating, null, dto.Tags);
 
             if (!string.IsNullOrWhiteSpace(dto.UnofficialModeJustification))
                 match.SetOfficialMode(false, dto.UnofficialModeJustification);
@@ -294,36 +459,41 @@ namespace MeepleBoard.Services.Implementations
             foreach (var userId in playerIds)
             {
                 var mp = new MatchPlayer(match.Id, userId);
-                if (dto.WinnerId.HasValue && dto.WinnerId.Value == userId)
-                    mp.SetWinner(true);
+                if (scores.TryGetValue(userId, out var playerScore))
+                    mp.UpdateScore(playerScore);
+                if (outcomes != null) mp.SetOutcome(outcomes[userId]);
+                else if (dto.WinnerId.HasValue && dto.WinnerId.Value == userId) mp.SetWinner(true);
                 await _matchPlayerRepository.AddAsync(mp, cancellationToken);
             }
 
-            await _matchRepository.SaveChangesAsync(cancellationToken);
-
-            // ── Espelhar a avaliação do criador para o diário (MatchJournalEntry) ──
-            // Match.PersonalRating/Notes/Tags (SetJournalData acima) é só uma cópia
-            // de conveniência no próprio registo da partida. A fonte de verdade para
-            // "o que os outros jogadores acharam" e para o MeepleBoardScore do jogo
-            // é sempre o MatchJournalEntry — sem isto, a avaliação dada aqui no
-            // registo nunca entrava na média do jogo nem aparecia aos outros jogadores.
-            if (dto.PersonalRating.HasValue ||
+            // The creator's diary entry is the source of truth for their rating (Match.PersonalRating/Tags remain legacy
+            // convenience copies; personal notes are never copied). «Avaliar depois» keeps an entry without a rating.
+            if (dto.PersonalRating.HasValue || ratingDeferred ||
                 !string.IsNullOrWhiteSpace(dto.Notes) ||
                 !string.IsNullOrWhiteSpace(dto.Tags))
             {
                 var entry = new MatchJournalEntry(match.Id, authenticatedUserId);
-                int? journalRating = dto.PersonalRating.HasValue
-                    ? (int?)Math.Round(dto.PersonalRating.Value)
-                    : null;
-                entry.Update(journalRating, dto.Notes, dto.Tags);
+                entry.Update(dto.PersonalRating, dto.Notes, dto.Tags);
+                if (ratingDeferred) entry.DeferRating();
                 await _campaignRepository.AddJournalEntryAsync(entry, cancellationToken);
-                await _campaignRepository.SaveChangesAsync(cancellationToken);
-
-                var avgRating = await _gameRepository.GetAveragePersonalRatingAsync(game.Id, cancellationToken);
-                var score = avgRating.HasValue ? (int?)Math.Round(avgRating.Value * 10) : null;
-                game.SetMeepleBoardScore(score);
-                await _gameRepository.UpdateAsync(game, cancellationToken);
             }
+            await _matchRepository.SetExpansionsAsync(match.Id, expansionIds, cancellationToken);
+            if (encounter != null)
+                await _campaignRepository.AddCampaignMatchAsync(new CampaignMatch(encounter.Id, match.Id, null, dto.CampaignSessionTitle?.Trim() is { Length: > 0 } title ? title : null), cancellationToken);
+
+            // One save: the match, its players, the diary entry, the expansions and the campaign encounter are stored
+            // together or not at all.
+            try { await _matchRepository.SaveChangesAsync(cancellationToken); }
+            catch (Exception) when (dto.ClientRequestId.HasValue)
+            {
+                // A simultaneous request with the same key was stored first (unique index): answer from it.
+                _matchRepository.DiscardPendingChanges();
+                var replay = await ReplayAsync(dto.ClientRequestId.Value, fingerprint!, authenticatedUserId, cancellationToken);
+                if (replay != null) return replay;
+                throw;
+            }
+            if (dto.PersonalRating.HasValue)
+                await _gameRepository.RecomputeMeepleBoardRatingAsync(game.Id, cancellationToken);
 
             // ✅ Recarrega com GetByIdAsync — tem todos os includes necessários
             var created = await _matchRepository.GetByIdAsync(match.Id, cancellationToken)
@@ -336,15 +506,90 @@ namespace MeepleBoard.Services.Implementations
                 foreach (var pid in otherPlayerIds)
                 {
                     var player = await _userRepository.GetByIdAsync(pid, cancellationToken);
-                    if (player != null && !string.IsNullOrWhiteSpace(player.ExpoPushToken))
-                        tokens.Add(player.ExpoPushToken);
+                    if (player?.PushTokenFor(NotificationKind.MatchActivity) is string token)
+                        tokens.Add(token);
                 }
                 if (tokens.Count > 0)
                     await _notificationService.NotifyMatchCreatedAsync(
                         match.Id, game.Name, tokens, cancellationToken);
             }
 
-            return _mapper.Map<MatchDto>(created);
+            var result = _mapper.Map<MatchDto>(created);
+            ApplyViewerExperience(result, created.JournalEntries.FirstOrDefault(e => e.UserId == authenticatedUserId), created.JournalEntries.Count > 0, authenticatedUserId);
+            await WithExpansionsAsync(new[] { result }, cancellationToken);
+            return result;
+        }
+
+        /// <summary>
+        /// A campaign encounter (P2): an accepted member (or whoever manages it) registers a match of the campaign's own
+        /// game, outside game sessions; the players were already checked as members. Null when the request is not one.
+        /// </summary>
+        private async Task<Campaign?> ValidateEncounterAsync(CreateMatchDto dto, Game game, Guid actorId, CancellationToken cancellationToken)
+        {
+            if (dto.AddToCampaign != true)
+            {
+                if (!string.IsNullOrWhiteSpace(dto.CampaignSessionTitle)) throw new ArgumentException("O título do encontro só existe num encontro de campanha.");
+                return null;
+            }
+            if (dto.CampaignId is not Guid campaignId) throw new ArgumentException("Indica a campanha do encontro.");
+            if (dto.GameSessionId.HasValue) throw new ArgumentException("Um encontro de campanha não é registado dentro de uma sessão de jogo.");
+            var campaign = await _campaignRepository.GetByIdForUpdateAsync(campaignId, cancellationToken)
+                ?? throw new KeyNotFoundException("Campanha não encontrada.");
+            if (campaign.CreatorId != actorId && !campaign.Members.Any(m => m.UserId == actorId && m.Status == CampaignMemberStatus.Accepted))
+                throw new UnauthorizedAccessException("Não és membro desta campanha.");
+            if (campaign.GameId != game.Id) throw new ArgumentException("O jogo do encontro tem de ser o da campanha.");
+            campaign.EnsureOpenForNewEntries();
+            Calculators.ContentFilter.Require(dto.CampaignSessionTitle);
+            return campaign;
+        }
+
+        /// <summary>
+        /// The match this creator already saved with this key, as the create response; null when there is none. The same
+        /// key with other data is refused: a key belongs to one draft.
+        /// </summary>
+        private async Task<MatchDto?> ReplayAsync(Guid requestKey, string fingerprint, Guid creatorId, CancellationToken cancellationToken)
+        {
+            var existing = await _matchRepository.FindByClientRequestAsync(creatorId, requestKey, cancellationToken);
+            if (existing == null) return null;
+            if (existing.Value.Fingerprint != fingerprint) throw new MatchRequestConflictException(existing.Value.Id);
+            var match = await _matchRepository.GetByIdAsync(existing.Value.Id, cancellationToken)
+                ?? throw new KeyNotFoundException("Partida não encontrada.");
+            var result = _mapper.Map<MatchDto>(match);
+            ApplyViewerExperience(result, match.JournalEntries.FirstOrDefault(e => e.UserId == creatorId), match.JournalEntries.Count > 0, creatorId);
+            await WithExpansionsAsync(new[] { result }, cancellationToken);
+            result.Replayed = true;
+            return result;
+        }
+
+        /* ── Expansões (EXP01) ──────────────────────────────────────────────── */
+
+        /// <summary>The requested expansions, checked against the match's game: each one of its expansions, no repeats.</summary>
+        private async Task<IReadOnlyList<Guid>> ValidateExpansionsAsync(Game game, IReadOnlyCollection<Guid>? requested, CancellationToken cancellationToken)
+        {
+            if (requested == null || requested.Count == 0) return Array.Empty<Guid>();
+            var found = await _gameRepository.GetByIdsAsync(requested.Distinct().ToList(), cancellationToken);
+            return MatchExpansion.Validate(game, requested, found);
+        }
+
+        private async Task<IEnumerable<MatchDto>> WithExpansionsAsync(IReadOnlyCollection<MatchDto> dtos, CancellationToken cancellationToken)
+        {
+            var rows = await _matchRepository.GetExpansionsAsync(dtos.Select(d => d.Id).ToList(), cancellationToken);
+            foreach (var dto in dtos)
+                dto.Expansions = rows.Where(r => r.MatchId == dto.Id && r.Expansion != null)
+                    .Select(r => new MatchExpansionDto(r.ExpansionId, r.Expansion!.Name, r.Expansion.ImageUrl))
+                    .OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            return dtos;
+        }
+
+        /// <summary>Corrects the expansions of a match later. Same permission as editing the match: its creator.</summary>
+        public async Task UpdateExpansionsAsync(Guid matchId, Guid userId, IReadOnlyCollection<Guid> expansionIds, CancellationToken cancellationToken = default)
+        {
+            var match = await _matchRepository.GetByIdAsync(matchId, cancellationToken) ?? throw new KeyNotFoundException("Partida não encontrada.");
+            RequireCreator(match, userId);
+            var game = await _gameRepository.GetByIdAsync(match.GameId, cancellationToken) ?? throw new KeyNotFoundException("Jogo não encontrado.");
+            var ids = await ValidateExpansionsAsync(game, expansionIds, cancellationToken);
+            await _matchRepository.SetExpansionsAsync(matchId, ids, cancellationToken);
+            await _matchRepository.SaveChangesAsync(cancellationToken);
         }
 
         /* ── Legacy ─────────────────────────────────────────────────────────── */
@@ -366,27 +611,89 @@ namespace MeepleBoard.Services.Implementations
         }
 
         public async Task<int> UpdateAsync(
-            MatchDto matchDto, CancellationToken cancellationToken = default)
+            MatchDto matchDto, Guid userId, CancellationToken cancellationToken = default)
         {
             var match = await _matchRepository.GetByIdAsync(matchDto.Id, cancellationToken);
             if (match == null) throw new KeyNotFoundException("Partida não encontrada.");
+            RequireCreator(match, userId);
+            if (matchDto.Result != null) {
+                var outcomes = MatchOutcomeRules.Resolve(matchDto.GameMode, matchDto.Result, match.MatchPlayers.Select(p => p.UserId), matchDto.ResultPlayerIds, matchDto.SharedVictoryAllowed == true, match.GameSessionId.HasValue);
+                if (matchDto.IsSoloGame != (matchDto.GameMode == "SOLO")) throw new ArgumentException("O modo e a indicação Solo devem ser coerentes.");
+                var individualWinners = outcomes.Where(p => p.Value == "Win").Select(p => p.Key).ToList();
+                var expectedWinner = matchDto.GameMode != "COOPERATIVE" && individualWinners.Count == 1 ? (Guid?)individualWinners[0] : null;
+                if (matchDto.WinnerId.HasValue && matchDto.WinnerId != expectedWinner) throw new ArgumentException("O vencedor indicado não corresponde ao resultado escolhido.");
+                match.SetExplicitResult(matchDto.GameMode!, matchDto.Result, matchDto.SharedVictoryAllowed == true, outcomes);
+                foreach (var player in match.MatchPlayers) player.SetOutcome(outcomes[player.UserId]);
+            } else if (match.Result == null) {
+                match.SetSoloGame(matchDto.IsSoloGame); match.SetWinner(matchDto.WinnerId);
+            }
+            Calculators.ContentFilter.Require(matchDto.ScoreSummary, matchDto.Location);
+            var previousGameId = match.GameId;
             match.SetGameId(matchDto.GameId);
             match.SetMatchDate(matchDto.MatchDate);
             match.UpdateMatchDetails(matchDto.Location, matchDto.ScoreSummary, matchDto.DurationInMinutes);
-            match.SetSoloGame(matchDto.IsSoloGame);
-            match.SetWinner(matchDto.WinnerId);
+            if (matchDto.DurationMethod != null) match.SetDuration(matchDto.DurationInMinutes, ParseDurationMethod(matchDto.DurationMethod));
+            // Expansions: as sent; when not sent they stay, unless the game changed and they belong to the old one.
+            if (matchDto.ExpansionIds != null || previousGameId != match.GameId)
+            {
+                var game = await _gameRepository.GetByIdAsync(match.GameId, cancellationToken) ?? throw new KeyNotFoundException("Jogo não encontrado.");
+                var ids = matchDto.ExpansionIds ?? (await _matchRepository.GetExpansionsAsync(new[] { match.Id }, cancellationToken)).Select(e => e.ExpansionId).ToList();
+                if (matchDto.ExpansionIds == null && ids.Count > 0)
+                    throw new ArgumentException("As expansões indicadas são de outro jogo: indica as expansões do novo jogo.");
+                await _matchRepository.SetExpansionsAsync(match.Id, await ValidateExpansionsAsync(game, ids, cancellationToken), cancellationToken);
+            }
             await _matchRepository.UpdateAsync(match, cancellationToken);
-            return await _matchRepository.SaveChangesAsync(cancellationToken);
+            var saved = await _matchRepository.SaveChangesAsync(cancellationToken);
+            // Moving the match to another game moves its ratings with it.
+            if (previousGameId != match.GameId)
+            {
+                await _gameRepository.RecomputeMeepleBoardRatingAsync(previousGameId, cancellationToken);
+                await _gameRepository.RecomputeMeepleBoardRatingAsync(match.GameId, cancellationToken);
+            }
+            return saved;
         }
 
+        /// <summary>
+        /// Corrects only the duration and how it was obtained. Same permission as editing the match: its creator.
+        /// Community statistics read the current value, so the correction applies on the next read.
+        /// </summary>
+        public async Task UpdateDurationAsync(Guid matchId, Guid userId, int? minutes, string? method, CancellationToken cancellationToken = default)
+        {
+            var match = await _matchRepository.GetByIdAsync(matchId, cancellationToken) ?? throw new KeyNotFoundException("Partida não encontrada.");
+            RequireCreator(match, userId);
+            match.SetDuration(minutes, method == null ? null : ParseDurationMethod(method));
+            await _matchRepository.UpdateAsync(match, cancellationToken);
+            await _matchRepository.SaveChangesAsync(cancellationToken);
+        }
+
+        private static DurationMethod ParseDurationMethod(string value) =>
+            Enum.TryParse<DurationMethod>(value, true, out var method) && Enum.IsDefined(method) ? method
+                : throw new ArgumentException("Método de duração inválido.");
+
         public async Task<bool> DeleteAsync(
-            Guid id, CancellationToken cancellationToken = default)
+            Guid id, Guid userId, CancellationToken cancellationToken = default)
         {
             var match = await _matchRepository.GetByIdAsync(id, cancellationToken);
             if (match == null) return false;
+            RequireCreator(match, userId);
+            var gameId = match.GameId;
             await _matchRepository.DeleteAsync(id, cancellationToken: cancellationToken);
             await _matchRepository.SaveChangesAsync(cancellationToken);
+            // Its ratings leave the game's MeepleBoard rating at once.
+            await _gameRepository.RecomputeMeepleBoardRatingAsync(gameId, cancellationToken);
             return true;
+        }
+
+        public static void RequireParticipant(Match match, Guid viewerId)
+        {
+            if (viewerId == Guid.Empty || !match.MatchPlayers.Any(p => p.UserId == viewerId))
+                throw new UnauthorizedAccessException("Não participaste nesta partida.");
+        }
+
+        public static void RequireCreator(Match match, Guid userId)
+        {
+            if (userId == Guid.Empty || match.CreatorId != userId)
+                throw new UnauthorizedAccessException("Só o criador pode alterar ou eliminar a partida; autoria desconhecida nas partidas antigas.");
         }
 
         /* ── Helpers privados ───────────────────────────────────────────────── */

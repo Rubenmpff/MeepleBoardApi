@@ -1,6 +1,6 @@
 ﻿using System.ComponentModel.DataAnnotations;
 
-namespace MeepleBoard.Application.DTOs
+namespace MeepleBoard.Services.DTOs
 {
     public class CreateGameSessionDto
     {
@@ -22,6 +22,9 @@ namespace MeepleBoard.Application.DTOs
         /// Se null, usa ScheduledStartDate como limite.
         /// </summary>
         public DateTime? ResponseDeadline { get; set; }
+
+        /// <summary>Jogo previsto (opcional). Sem jogo, decidem à mesa.</summary>
+        public Guid? PlannedGameId { get; set; }
 
         /// <summary>
         /// IDs dos utilizadores a convidar inicialmente (Pending).

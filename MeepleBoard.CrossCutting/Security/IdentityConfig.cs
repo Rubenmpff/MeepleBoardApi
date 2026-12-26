@@ -1,4 +1,5 @@
 ﻿using MeepleBoard.Domain.Entities;
+using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Infra.Data.Context;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -19,7 +20,8 @@ namespace MeepleBoard.CrossCutting.Security
                 options.Password.RequireLowercase = true;
                 options.Password.RequireUppercase = true;
                 options.Password.RequiredLength = 8;
-                options.Password.RequireNonAlphanumeric = false;
+                // As mesmas regras que a app mostra e valida (passwordRules.ts): também um símbolo.
+                options.Password.RequireNonAlphanumeric = true;
             })
             .AddEntityFrameworkStores<MeepleBoardDbContext>()
             .AddDefaultTokenProviders();
@@ -50,6 +52,25 @@ namespace MeepleBoard.CrossCutting.Security
                     ValidAudience = configuration["Jwt:Audience"],
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
                     ClockSkew = TimeSpan.Zero
+                };
+                options.Events = new JwtBearerEvents
+                {
+                    // A token issued before the account was deleted (anonymised) or suspended gives no access: checked on every
+                    // authenticated request, one lookup by primary key. Its refresh tokens were removed with the account or suspension.
+                    OnTokenValidated = async context =>
+                    {
+                        var id = context.Principal?.FindFirst("sub")?.Value ?? context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                        var users = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
+                        // Suspension: refused while it lasts, and tokens issued before it never work again (no «iat»: refused too).
+                        var issuedAt = context.SecurityToken switch
+                        {
+                            Microsoft.IdentityModel.JsonWebTokens.JsonWebToken token => token.IssuedAt,
+                            System.IdentityModel.Tokens.Jwt.JwtSecurityToken token => token.IssuedAt,
+                            _ => DateTime.MinValue,
+                        };
+                        if (!Guid.TryParse(id, out var userId) || !await users.CanUseAccessTokenAsync(userId, issuedAt, context.HttpContext.RequestAborted))
+                            context.Fail("A conta não existe, foi eliminada ou está suspensa.");
+                    }
                 };
             });
 

@@ -6,7 +6,16 @@ namespace MeepleBoard.Domain.Entities
     /// Ciclo de vida de uma sessão:
     ///
     ///   Criada → Upcoming → Active → Closed
-    ///                  ↘ Cancelled (apagada pelo job de limpeza)
+    ///                  ↘ Cancelled (fica no histórico; SESS-CANCEL)
+    ///
+    ///   Encerramento automático (independente do prazo de resposta):
+    ///   - Início: sempre a hora marcada (ScheduledStartDate). Aceitar um
+    ///     convite não muda o início, mesmo que chegue depois dessa hora.
+    ///   - Fecha na hora marcada + 24 h, salvo se o organizador escolher outra
+    ///     hora de fim (ClosesAt) até à hora marcada + 48 h.
+    ///   - Só fica Active com pelo menos um convidado aceite; sem nenhum até ao
+    ///     prazo de resposta, o SessionCleanupJob cancela-a.
+    ///   - O SessionAutoCloseJob persiste o fim (EndDate = AutoCloseAt).
     ///
     /// Regras:
     ///   - ResponseDeadline: data limite para os convidados responderem.
@@ -14,7 +23,9 @@ namespace MeepleBoard.Domain.Entities
     ///   - Se chegar ao ResponseDeadline com menos de 1 aceitação (além do organizer),
     ///     o SessionCleanupJob cancela e apaga a sessão.
     ///   - Organizer pode cancelar manualmente enquanto Upcoming.
-    ///   - Sessões canceladas são apagadas da BD (sem histórico).
+    ///   - Sessões canceladas ficam no histórico como «Cancelada», com os convites, sem ações (SESS-CANCEL).
+    ///   - Partida esquecida (SESS-ESQ01): os jogadores aceites registam-na até 48 h depois do fim, com a data
+    ///     dentro do período da sessão.
     /// </summary>
     public class GameSession
     {
@@ -60,6 +71,26 @@ namespace MeepleBoard.Domain.Entities
         /// </summary>
         public bool IsCancelled { get; private set; } = false;
 
+        /// <summary>
+        /// Hora de fim escolhida pelo organizador (UTC). Null: hora marcada + 24 h.
+        /// </summary>
+        public DateTime? ClosesAt { get; private set; }
+
+        /// <summary>
+        /// True quando foi o encerramento automático a terminar a sessão.
+        /// </summary>
+        public bool ClosedAutomatically { get; private set; }
+
+        /// <summary>
+        /// Jogo previsto (opcional). Indica a intenção do organizador; não limita os jogos
+        /// registados na sessão, e alterá-lo não muda partidas, prazo nem horas.
+        /// </summary>
+        public Guid? PlannedGameId { get; private set; }
+        public virtual Game? PlannedGame { get; private set; }
+
+        public static readonly TimeSpan DefaultDuration = TimeSpan.FromHours(24);
+        public static readonly TimeSpan MaxDuration = TimeSpan.FromHours(48);
+
         public virtual ICollection<GameSessionPlayer> Players { get; private set; }
             = new HashSet<GameSessionPlayer>();
 
@@ -85,7 +116,9 @@ namespace MeepleBoard.Domain.Entities
             {
                 if (IsCancelled) return "Cancelled";
                 if (EndDate != null) return "Closed";
-                if (DateTime.UtcNow >= ScheduledStartDate && AcceptedGuestCount >= 1) return "Active";
+                if (DateTime.UtcNow >= ScheduledStartDate && AcceptedGuestCount >= 1)
+                    // Past its end but not yet persisted by the job: already closed for everyone.
+                    return DateTime.UtcNow >= AutoCloseAt ? "Closed" : "Active";
                 return "Upcoming";
             }
         }
@@ -99,6 +132,15 @@ namespace MeepleBoard.Domain.Entities
         /// Data efectiva de deadline — ResponseDeadline se definida, senão ScheduledStartDate.
         /// </summary>
         public DateTime EffectiveDeadline => ResponseDeadline ?? ScheduledStartDate;
+
+        /// <summary>
+        /// Hora a que a sessão termina sozinha (UTC): a escolhida pelo organizador ou a hora marcada + 24 h.
+        /// Conhecida desde a criação, para todos verem o início e o fim.
+        /// </summary>
+        public DateTime AutoCloseAt => ClosesAt ?? ScheduledStartDate + DefaultDuration;
+
+        /// <summary>Limite para prolongar: 48 h depois da hora marcada.</summary>
+        public DateTime LatestCloseAt => ScheduledStartDate + MaxDuration;
 
         /// <summary>
         /// Número de aceitações além do organizer.
@@ -168,8 +210,10 @@ namespace MeepleBoard.Domain.Entities
         // ── Métodos de negócio ─────────────────────────────────────────────────
 
         /// <summary>
-        /// Encerra a sessão com sucesso (Closed).
-        /// Só pode ser chamado quando a sessão está Active.
+        /// O organizador termina a sessão a decorrer (Closed), guardando a hora efetiva.
+        /// Repetir não muda nada. Depois da hora de fim automática, guarda essa hora.
+        /// Uma sessão agendada não se termina: cancela-se (CancelSession).
+        /// Requer os jogadores carregados: o estado depende de quem aceitou.
         /// </summary>
         public void CloseSession()
         {
@@ -179,12 +223,48 @@ namespace MeepleBoard.Domain.Entities
             if (EndDate != null)
                 return; // já encerrada, idempotente
 
+            // Past its automatic end: keep the time it actually ended.
+            if (AutoClose(DateTime.UtcNow)) return;
+
+            if (Status != "Active")
+                throw new InvalidOperationException("Esta sessão ainda não começou. Para a desmarcar, usa Cancelar sessão.");
+
             EndDate = DateTime.UtcNow;
         }
 
         /// <summary>
+        /// Encerramento automático: grava a hora prevista, não a hora em que o job correu.
+        /// Repetir não altera nada.
+        /// </summary>
+        public bool AutoClose(DateTime nowUtc)
+        {
+            // Sem convidados aceites nunca chegou a decorrer: é o SessionCleanupJob que a cancela.
+            if (IsCancelled || EndDate != null || AcceptedGuestCount < 1 || nowUtc < AutoCloseAt) return false;
+            EndDate = AutoCloseAt;
+            ClosedAutomatically = true;
+            return true;
+        }
+
+        /// <summary>
+        /// O organizador escolhe outra hora de fim enquanto a sessão decorre:
+        /// mais tarde que agora e até 48 h depois da hora marcada.
+        /// Terminar já usa CloseSession().
+        /// </summary>
+        public void SetClosesAt(DateTime closesAtUtc, DateTime nowUtc)
+        {
+            if (Status != "Active")
+                throw new InvalidOperationException("Só é possível alterar o fim de uma sessão a decorrer.");
+            var value = closesAtUtc.ToUniversalTime();
+            if (value <= nowUtc.AddMinutes(1))
+                throw new ArgumentException("Escolhe uma hora futura. Para terminar já, usa Terminar sessão.");
+            if (value > LatestCloseAt.AddMinutes(1))
+                throw new ArgumentException("A sessão pode durar no máximo 48 horas desde a hora marcada.");
+            ClosesAt = value > LatestCloseAt ? LatestCloseAt : value;
+        }
+
+        /// <summary>
         /// Cancela a sessão (manualmente pelo organizer ou automaticamente pelo job).
-        /// Sessões canceladas são apagadas pelo SessionCleanupJob.
+        /// Fica no histórico (SESS-CANCEL).
         /// </summary>
         public void CancelSession()
         {
@@ -232,6 +312,17 @@ namespace MeepleBoard.Domain.Entities
         }
 
         /// <summary>
+        /// Define, altera ou remove (null) o jogo previsto enquanto a sessão está aberta.
+        /// Só muda este campo: partidas, prazo de resposta e horas ficam como estão.
+        /// </summary>
+        public void SetPlannedGame(Guid? gameId)
+        {
+            if (Status is "Closed" or "Cancelled")
+                throw new InvalidOperationException("Só podes alterar o jogo previsto de uma sessão aberta.");
+            PlannedGameId = gameId == Guid.Empty ? null : gameId;
+        }
+
+        /// <summary>
         /// Atualiza o local da sessão.
         /// </summary>
         public void UpdateLocation(string? location)
@@ -242,7 +333,13 @@ namespace MeepleBoard.Domain.Entities
         /// <summary>
         /// Helper — só permite registar partidas quando Active.
         /// </summary>
-        public bool CanRegisterMatches() => IsActive;
+        /// <summary>How long after its end a forgotten match can still be registered (SESS-ESQ01).</summary>
+        public static readonly TimeSpan LateRegistrationWindow = TimeSpan.FromHours(48);
+
+        /// <summary>Until when a forgotten match can be registered in this ended session; null when it cannot.</summary>
+        public DateTime? LateRegistrationUntil => Status == "Closed" && EndDate is DateTime end ? end + LateRegistrationWindow : null;
+
+        public bool CanRegisterMatches() => IsActive || (LateRegistrationUntil is DateTime until && DateTime.UtcNow < until);
 
         /// <summary>
         /// Verifica se a sessão deve ser cancelada automaticamente pelo job.

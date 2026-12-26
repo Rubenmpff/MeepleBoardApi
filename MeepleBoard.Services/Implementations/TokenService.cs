@@ -100,7 +100,12 @@ namespace MeepleBoard.Services.Implementations
 
                 new(
                     JwtRegisteredClaimNames.Jti,
-                    Guid.NewGuid().ToString())
+                    Guid.NewGuid().ToString()),
+                // Issue time: tokens issued before a suspension stay refused afterwards (IdentityConfig.OnTokenValidated).
+                new(
+                    JwtRegisteredClaimNames.Iat,
+                    EpochTime.GetIntDate(DateTime.UtcNow).ToString(),
+                    ClaimValueTypes.Integer64)
             };
 
             var roles =
@@ -140,8 +145,8 @@ namespace MeepleBoard.Services.Implementations
                         claims,
 
                     expires:
-                        DateTime.UtcNow.AddHours(
-                            _jwtSettings.ExpiryHours),
+                        DateTime.UtcNow.AddMinutes(
+                            _jwtSettings.ExpiryMinutes),
 
                     signingCredentials:
                         credentials);
@@ -280,11 +285,26 @@ namespace MeepleBoard.Services.Implementations
             // ==================================================
             //
             // O token atual deixa imediatamente de poder
-            // ser utilizado.
+            // ser utilizado. A revogação é atómica: com dois
+            // pedidos simultâneos com o mesmo token, só o
+            // primeiro renova.
 
-            await _refreshTokenRepository
-                .InvalidateTokenAsync(
-                    hashedToken);
+            if (!await _refreshTokenRepository
+                    .InvalidateTokenAsync(
+                        hashedToken))
+            {
+                _logger.LogWarning(
+                    "Refresh Token já utilizado por outro pedido.");
+
+                return new AuthenticationResultDto
+                {
+                    IsSuccess = false,
+                    Errors = new[]
+                    {
+                        "Token inválido ou expirado."
+                    }
+                };
+            }
 
             // ==================================================
             // USER
@@ -309,6 +329,25 @@ namespace MeepleBoard.Services.Implementations
                     Errors = new[]
                     {
                         "Usuário não encontrado."
+                    }
+                };
+            }
+
+            // A suspended or deleted account does not renew, nor does a token from before a suspension (they are deleted with
+            // it; the issue date, seven days before the expiry, also guards against one created at that moment).
+            if (user.DeletedAt != null
+                || user.IsSuspended(DateTime.UtcNow)
+                || (user.TokensRevokedAt is { } revokedAt && existingToken.ExpiryDate.AddDays(-7) <= revokedAt))
+            {
+                _logger.LogWarning(
+                    "Renovação recusada para o utilizador {UserId}: conta suspensa, eliminada ou sessão terminada.",
+                    user.Id);
+                return new AuthenticationResultDto
+                {
+                    IsSuccess = false,
+                    Errors = new[]
+                    {
+                        "Token inválido ou expirado."
                     }
                 };
             }
@@ -383,6 +422,41 @@ namespace MeepleBoard.Services.Implementations
                 "Refresh Token revogado com sucesso.");
 
             return true;
+        }
+
+        /// <summary>
+        /// Revoga um Refresh Token só se pertencer ao utilizador.
+        /// O token de outra conta nunca é revogado por este caminho.
+        /// </summary>
+        public async Task<bool>
+            RevokeTokenForUserAsync(
+                string refreshToken,
+                Guid userId)
+        {
+            if (string.IsNullOrWhiteSpace(refreshToken))
+                return false;
+
+            var hashedToken = HashToken(refreshToken);
+            var existingToken = await _refreshTokenRepository.GetByTokenAsync(hashedToken);
+
+            if (existingToken == null || existingToken.IsRevoked || existingToken.UserId != userId)
+                return false;
+
+            await _refreshTokenRepository.InvalidateTokenAsync(hashedToken);
+            return true;
+        }
+
+        public async Task<Guid?> RevokeByHashAsync(string tokenHash)
+        {
+            if (string.IsNullOrWhiteSpace(tokenHash) || tokenHash.Length > 100)
+                return null;
+
+            var existingToken = await _refreshTokenRepository.GetByTokenAsync(tokenHash.Trim());
+            if (existingToken == null)
+                return null;
+
+            await _refreshTokenRepository.InvalidateTokenAsync(existingToken.HashedToken);
+            return existingToken.UserId;
         }
 
         // ======================================================

@@ -1,4 +1,5 @@
 ﻿using MeepleBoard.Domain.Entities;
+using MeepleBoard.Services.Calculators;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Services.DTOs.Campaign;
 using MeepleBoard.Services.DTOs.MatchJournal;
@@ -19,6 +20,12 @@ namespace MeepleBoard.Services.Implementations
         private readonly INotificationService _notificationService;
         private readonly IPhotoStorageService _photoStorageService;
         private readonly ILogger<CampaignService> _logger;
+        private readonly IFriendshipRepository _friendships;
+        private readonly ICommunityRepository _community;
+
+        // Neutral on purpose: never says who blocked whom (docs/proposta-bloqueio-comunidade.md).
+        public const string CannotInvite = "Não é possível convidar esta pessoa.";
+        public const string CannotAccept = "Não é possível aceitar este convite.";
 
         public CampaignService(
             ICampaignRepository campaignRepository,
@@ -27,8 +34,12 @@ namespace MeepleBoard.Services.Implementations
             IGameRepository gameRepository,
             INotificationService notificationService,
             IPhotoStorageService photoStorageService,
-            ILogger<CampaignService> logger)
+            ILogger<CampaignService> logger,
+            IFriendshipRepository friendships,
+            ICommunityRepository community)
         {
+            _friendships = friendships;
+            _community = community;
             _campaignRepository = campaignRepository;
             _matchRepository = matchRepository;
             _userRepository = userRepository;
@@ -68,7 +79,7 @@ namespace MeepleBoard.Services.Implementations
             if (!isMember)
                 throw new UnauthorizedAccessException("Não tens acesso a esta campanha.");
 
-            return MapToDtoWithDetails(campaign);
+            return MapToDtoWithDetails(campaign, userId);
         }
 
         public async Task<CampaignDto> CreateAsync(
@@ -77,6 +88,7 @@ namespace MeepleBoard.Services.Implementations
             var game = await _gameRepository.GetByIdAsync(dto.GameId, ct);
             if (game == null)
                 throw new KeyNotFoundException("Jogo não encontrado.");
+            ContentFilter.Require(dto.Name, dto.Notes);
 
             var campaign = new Campaign(dto.Name, dto.GameId, userId);
 
@@ -94,7 +106,7 @@ namespace MeepleBoard.Services.Implementations
                 "✅ Campanha criada: {Name} (Id: {Id}) por {UserId}", campaign.Name, campaign.Id, userId);
 
             var created = await _campaignRepository.GetByIdWithDetailsAsync(campaign.Id, ct);
-            return MapToDtoWithDetails(created!);
+            return MapToDtoWithDetails(created!, userId);
         }
 
         public async Task UpdateAsync(
@@ -104,6 +116,7 @@ namespace MeepleBoard.Services.Implementations
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
             await AssertIsMemberAsync(campaign, userId);
+            ContentFilter.Require(dto.Name, dto.Notes);
 
             campaign.UpdateName(dto.Name);
             campaign.UpdateNotes(dto.Notes);
@@ -116,7 +129,7 @@ namespace MeepleBoard.Services.Implementations
             var campaign = await _campaignRepository.GetByIdForUpdateAsync(id, ct);
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
-            await AssertIsMemberAsync(campaign, userId);
+            AssertIsManager(campaign, userId);
             campaign.Complete();
             await _campaignRepository.SaveChangesAsync(ct);
         }
@@ -126,7 +139,7 @@ namespace MeepleBoard.Services.Implementations
             var campaign = await _campaignRepository.GetByIdForUpdateAsync(id, ct);
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
-            await AssertIsMemberAsync(campaign, userId);
+            AssertIsManager(campaign, userId);
             campaign.Abandon();
             await _campaignRepository.SaveChangesAsync(ct);
         }
@@ -136,8 +149,7 @@ namespace MeepleBoard.Services.Implementations
             var campaign = await _campaignRepository.GetByIdForUpdateAsync(id, ct);
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
-            if (campaign.CreatorId != userId)
-                throw new UnauthorizedAccessException("Só o criador pode apagar a campanha.");
+            AssertIsManager(campaign, userId);
 
             await _campaignRepository.DeleteAsync(id, ct);
             await _campaignRepository.SaveChangesAsync(ct);
@@ -152,9 +164,11 @@ namespace MeepleBoard.Services.Implementations
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
             await AssertIsMemberAsync(campaign, requesterId);
+            campaign.EnsureOpenForNewEntries();
 
             var target = await _userRepository.GetByIdAsync(targetUserId, ct);
             if (target == null) throw new KeyNotFoundException("Utilizador não encontrado.");
+
 
             var existing = await _campaignRepository.GetMemberAsync(campaignId, targetUserId, ct);
             if (existing != null)
@@ -164,16 +178,23 @@ namespace MeepleBoard.Services.Implementations
                     throw new InvalidOperationException("Este utilizador já foi convidado ou já é membro.");
             }
 
+            // Only the inviter's accepted friends (a block ends the friendship), and no block with any accepted or invited member.
+            if (targetUserId == requesterId || !await _friendships.ExistsAcceptedAsync(requesterId, targetUserId, ct))
+                throw new ArgumentException("Só podes convidar amigos com amizade aceite.");
+            var present = campaign.Members.Where(m => m.Status is CampaignMemberStatus.Accepted or CampaignMemberStatus.Pending).Select(m => m.UserId).Append(campaign.CreatorId);
+            if (await _community.AnyBlockWithAsync(targetUserId, present, ct))
+                throw new ArgumentException(CannotInvite);
+
             var member = new CampaignMember(campaignId, targetUserId, isCreator: false);
             await _campaignRepository.AddMemberAsync(member, ct);
             await _campaignRepository.SaveChangesAsync(ct);
 
             // ── Notificação push ao utilizador convidado ───────────────────
-            if (!string.IsNullOrWhiteSpace(target.ExpoPushToken))
+            if (target.PushTokenFor(NotificationKind.Invitations) is string inviteToken)
             {
                 var requester = await _userRepository.GetByIdAsync(requesterId, ct);
                 await _notificationService.NotifyCampaignInviteAsync(
-                    target.ExpoPushToken,
+                    inviteToken,
                     campaign.Name,
                     requester?.UserName ?? "Alguém",
                     ct);
@@ -192,6 +213,17 @@ namespace MeepleBoard.Services.Implementations
             if (member.Status != CampaignMemberStatus.Pending)
                 throw new InvalidOperationException("Já respondeste a este convite.");
 
+            // Declining is always possible; accepting is refused while a block exists with any accepted member, or once the campaign is closed.
+            if (accept)
+            {
+                var members = await _campaignRepository.GetMembersAsync(campaignId, ct);
+                var campaignRow = await _campaignRepository.GetByIdForUpdateAsync(campaignId, ct) ?? throw new KeyNotFoundException("Campanha não encontrada.");
+                campaignRow.EnsureOpenForNewEntries();
+                var accepted = members.Where(m => m.Status == CampaignMemberStatus.Accepted && m.UserId != userId).Select(m => m.UserId).Append(campaignRow.CreatorId);
+                if (await _community.AnyBlockWithAsync(userId, accepted, ct))
+                    throw new InvalidOperationException(CannotAccept);
+            }
+
             if (accept) member.Accept();
             else member.Decline();
 
@@ -206,12 +238,13 @@ namespace MeepleBoard.Services.Implementations
                     var creator = await _userRepository.GetByIdAsync(campaign.CreatorId, ct);
                     var responder = await _userRepository.GetByIdAsync(userId, ct);
 
-                    if (creator != null && !string.IsNullOrWhiteSpace(creator.ExpoPushToken))
+                    if (creator?.PushTokenFor(NotificationKind.Invitations) is string creatorToken)
                     {
                         await _notificationService.SendAsync(
-                            creator.ExpoPushToken,
+                            creatorToken,
                             title: "🎉 Convite aceite!",
-                            body: $"{responder?.UserName ?? "Alguém"} aceitou o convite para \"{campaign.Name}\".",
+                            body: User.IsDeletedMarker(campaign.Name) ? $"{responder?.UserName ?? "Alguém"} aceitou o convite para uma campanha."
+                                : $"{responder?.UserName ?? "Alguém"} aceitou o convite para \"{campaign.Name}\".",
                             ct: ct);
                     }
                 }
@@ -224,10 +257,10 @@ namespace MeepleBoard.Services.Implementations
             var campaign = await _campaignRepository.GetByIdForUpdateAsync(campaignId, ct);
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
-            await AssertIsMemberAsync(campaign, requesterId);
+            AssertIsManager(campaign, requesterId);
 
             if (targetUserId == campaign.CreatorId)
-                throw new InvalidOperationException("O criador da campanha não pode ser removido.");
+                throw new InvalidOperationException("Quem gere a campanha não pode ser removido.");
 
             var member = await _campaignRepository.GetMemberAsync(campaignId, targetUserId, ct);
             if (member == null) throw new KeyNotFoundException("Membro não encontrado.");
@@ -242,7 +275,7 @@ namespace MeepleBoard.Services.Implementations
                 await _notificationService.SendAsync(
                     target.ExpoPushToken,
                     title: "ℹ️ Removido de campanha",
-                    body: $"Foste removido da campanha \"{campaign.Name}\".",
+                    body: User.IsDeletedMarker(campaign.Name) ? "Foste removido de uma campanha." : $"Foste removido da campanha \"{campaign.Name}\".",
                     ct: ct);
             }
         }
@@ -250,17 +283,13 @@ namespace MeepleBoard.Services.Implementations
         public async Task LeaveCampaignAsync(
             Guid campaignId, Guid userId, CancellationToken ct = default)
         {
-            var campaign = await _campaignRepository.GetByIdForUpdateAsync(campaignId, ct);
-            if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
-
-            if (campaign.CreatorId == userId)
-                throw new InvalidOperationException("O criador não pode sair. Usa Abandon() para abandonar a campanha.");
-
-            var member = await _campaignRepository.GetMemberAsync(campaignId, userId, ct);
-            if (member == null) throw new KeyNotFoundException("Não és membro desta campanha.");
-
-            member.Leave();
-            await _campaignRepository.SaveChangesAsync(ct);
+            // Atomic with a manager change (CampaignRepository.LeaveAsync locks the campaign row first).
+            switch (await _campaignRepository.LeaveAsync(campaignId, userId, ct))
+            {
+                case CampaignLeaveOutcome.NotFound: throw new KeyNotFoundException("Campanha não encontrada.");
+                case CampaignLeaveOutcome.IsManager: throw new InvalidOperationException("Quem gere a campanha não pode sair. Pode concluí-la ou abandoná-la.");
+                case CampaignLeaveOutcome.NotMember: throw new KeyNotFoundException("Não és membro desta campanha.");
+            }
         }
 
         /* ── Partidas ─────────────────────────────────────────────────────── */
@@ -272,6 +301,7 @@ namespace MeepleBoard.Services.Implementations
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
             await AssertIsMemberAsync(campaign, userId);
+            campaign.EnsureOpenForNewEntries();
 
             var match = await _matchRepository.GetByIdAsync(dto.MatchId, ct);
             if (match == null) throw new KeyNotFoundException("Partida não encontrada.");
@@ -280,8 +310,30 @@ namespace MeepleBoard.Services.Implementations
             if (existing != null)
                 throw new InvalidOperationException("Esta partida já está associada a esta campanha.");
 
+            MatchService.RequireParticipant(match, userId);
+            if (match.GameId != campaign.GameId) throw new ArgumentException("A partida tem de ser do jogo da campanha.");
+            ContentFilter.Require(dto.SessionTitle);
             var campaignMatch = new CampaignMatch(campaignId, dto.MatchId, dto.SessionNumber, dto.SessionTitle);
             await _campaignRepository.AddCampaignMatchAsync(campaignMatch, ct);
+            await _campaignRepository.SaveChangesAsync(ct);
+        }
+
+        public async Task UpdateEncounterAsync(
+            Guid campaignId, Guid matchId, UpdateCampaignEncounterDto dto, Guid userId, CancellationToken ct = default)
+        {
+            var campaign = await _campaignRepository.GetByIdForUpdateAsync(campaignId, ct)
+                ?? throw new KeyNotFoundException("Campanha não encontrada.");
+            await AssertIsMemberAsync(campaign, userId);
+            var encounter = await _campaignRepository.GetCampaignMatchAsync(campaignId, matchId, ct)
+                ?? throw new KeyNotFoundException("Encontro não encontrado.");
+            // Whoever manages the campaign, or whoever registered the match.
+            if (campaign.CreatorId != userId)
+            {
+                var match = await _matchRepository.GetByIdAsync(matchId, ct) ?? throw new KeyNotFoundException("Partida não encontrada.");
+                if (match.CreatorId != userId) throw new UnauthorizedAccessException("Só quem gere a campanha ou registou a partida pode corrigir o encontro.");
+            }
+            ContentFilter.Require(dto.SessionTitle);
+            encounter.UpdateSession(encounter.SessionNumber, string.IsNullOrWhiteSpace(dto.SessionTitle) ? null : dto.SessionTitle);
             await _campaignRepository.SaveChangesAsync(ct);
         }
 
@@ -292,6 +344,14 @@ namespace MeepleBoard.Services.Implementations
             if (campaign == null) throw new KeyNotFoundException("Campanha não encontrada.");
 
             await AssertIsMemberAsync(campaign, userId);
+
+            // Whoever manages may take any match out; any other member only one they played.
+            if (campaign.CreatorId != userId)
+            {
+                var match = await _matchRepository.GetByIdAsync(matchId, ct)
+                    ?? throw new KeyNotFoundException("Partida não encontrada.");
+                MatchService.RequireParticipant(match, userId);
+            }
 
             await _campaignRepository.RemoveCampaignMatchAsync(campaignId, matchId, ct);
             await _campaignRepository.SaveChangesAsync(ct);
@@ -312,6 +372,8 @@ namespace MeepleBoard.Services.Implementations
                 throw new UnauthorizedAccessException(
                     "Só jogadores que participaram nesta partida podem avaliá-la.");
 
+            // Tags are shared with the other participants; notes are private and never filtered.
+            ContentFilter.Require(dto.Tags);
             var existing = await _campaignRepository.GetJournalEntryAsync(matchId, userId, ct);
 
             if (existing != null)
@@ -333,10 +395,7 @@ namespace MeepleBoard.Services.Implementations
             // deste jogo, escalada para 0–100 (mesma escala do campo).
             if (match.Game != null)
             {
-                var avgRating = await _gameRepository.GetAveragePersonalRatingAsync(match.GameId, ct);
-                var score = avgRating.HasValue ? (int?)Math.Round(avgRating.Value * 10) : null;
-                match.Game.SetMeepleBoardScore(score);
-                await _gameRepository.UpdateAsync(match.Game, ct);
+                await _gameRepository.RecomputeMeepleBoardRatingAsync(match.GameId, ct);
             }
 
             // ── Notificar outros jogadores da partida ──────────────────────
@@ -354,8 +413,8 @@ namespace MeepleBoard.Services.Implementations
                 foreach (var pid in otherPlayerIds)
                 {
                     var player = await _userRepository.GetByIdAsync(pid, ct);
-                    if (!string.IsNullOrWhiteSpace(player?.ExpoPushToken))
-                        otherTokens.Add(player.ExpoPushToken);
+                    if (player?.PushTokenFor(NotificationKind.MatchActivity) is string playerToken)
+                        otherTokens.Add(playerToken);
                 }
 
                 if (otherTokens.Count > 0)
@@ -369,6 +428,11 @@ namespace MeepleBoard.Services.Implementations
                 }
 
                 // Verifica se todos avaliaram e fecha o diário se sim
+                // The detached match still contains pre-edit diary objects. Replace its
+                // entries with the tracked current ones before checking/closing the diary.
+                foreach (var old in match.JournalEntries.Where(e => e.UserId == userId).ToList())
+                    match.JournalEntries.Remove(old);
+                match.JournalEntries.Add(existing);
                 match.TryAutoCloseIfAllEvaluated();
                 if (match.JournalStatus == MatchJournalStatus.Closed)
                     await _matchRepository.UpdateAsync(match, ct);
@@ -376,14 +440,16 @@ namespace MeepleBoard.Services.Implementations
                 await _matchRepository.SaveChangesAsync(ct);
             }
 
-            return MapJournalEntryToDto(existing);
+            return MapJournalEntryToDto(existing, userId);
         }
 
         public async Task<IEnumerable<JournalEntryDto>> GetJournalEntriesAsync(
-            Guid matchId, CancellationToken ct = default)
+            Guid matchId, Guid userId, CancellationToken ct = default)
         {
+            var match = await _matchRepository.GetByIdAsync(matchId, ct) ?? throw new KeyNotFoundException("Partida não encontrada.");
+            MatchService.RequireParticipant(match, userId);
             var entries = await _campaignRepository.GetJournalEntriesForMatchAsync(matchId, ct);
-            return entries.Select(MapJournalEntryToDto);
+            return entries.Select(e => MapJournalEntryToDto(e, userId));
         }
 
         public async Task<JournalEntryDto> AddJournalPhotoAsync(
@@ -406,8 +472,17 @@ namespace MeepleBoard.Services.Implementations
                 throw new InvalidOperationException(
                     $"Só podes ter até {MaxPhotosPerJournalEntry} fotos por partida.");
 
+            // Identifying metadata (GPS, camera, dates, owner, comments) is removed before anything is stored or served;
+            // the pixels and the orientation stay. Only JPEG, PNG and WebP are accepted (what the app sends).
+            using var buffer = new MemoryStream();
+            await fileStream.CopyToAsync(buffer, ct);
+            var clean = PhotoMetadata.Strip(buffer.ToArray());
+            using var cleanStream = new MemoryStream(clean.Content);
+            var cleanName = Path.GetFileNameWithoutExtension(string.IsNullOrWhiteSpace(fileName) ? "photo" : fileName) + "." + (clean.Format == "jpeg" ? "jpg" : clean.Format);
+
             // Upload primeiro — só grava a entrada se a foto for enviada com sucesso
-            var url = await _photoStorageService.UploadAsync(fileStream, fileName, ct);
+            var url = await _photoStorageService.UploadAsync(cleanStream, cleanName, ct);
+            if (!JournalPhotoReference.IsProtected(url)) throw new InvalidOperationException("O armazenamento não devolveu uma fotografia protegida.");
             entry.AddPhotoUrl(url);
 
             if (isNew)
@@ -417,7 +492,7 @@ namespace MeepleBoard.Services.Implementations
 
             await _campaignRepository.SaveChangesAsync(ct);
 
-            return MapJournalEntryToDto(entry);
+            return MapJournalEntryToDto(entry, userId);
         }
 
         public async Task<JournalEntryDto> RemoveJournalPhotoAsync(
@@ -430,9 +505,15 @@ namespace MeepleBoard.Services.Implementations
             if (entry == null)
                 throw new KeyNotFoundException("Ainda não tens uma entrada de diário nesta partida.");
 
+            var match = await _matchRepository.GetByIdAsync(matchId, ct) ?? throw new KeyNotFoundException("Partida não encontrada.");
+            MatchService.RequireParticipant(match, userId);
+            var storedUrl = entry.PhotoUrls.FirstOrDefault(url => url == photoUrl || JournalPhotoReference.Path(matchId, entry.Id, url) == photoUrl);
+            if (storedUrl == null) throw new UnauthorizedAccessException("Esta fotografia não pertence à tua entrada.");
+            photoUrl = storedUrl;
             entry.RemovePhotoUrl(photoUrl);
             await _campaignRepository.UpdateJournalEntryAsync(entry, ct);
             await _campaignRepository.SaveChangesAsync(ct);
+            await _campaignRepository.RemovePublishedCopiesAsync(entry.Id, photoUrl, ct);
 
             // Best-effort: se falhar a apagar no Cloudinary, não bloqueia o utilizador
             // (fica só uma imagem órfã no storage — não afeta a app).
@@ -445,7 +526,7 @@ namespace MeepleBoard.Services.Implementations
                 _logger.LogWarning(ex, "Falha ao apagar foto {PhotoUrl} do storage.", photoUrl);
             }
 
-            return MapJournalEntryToDto(entry);
+            return MapJournalEntryToDto(entry, userId);
         }
 
         /* ── Helpers de mapeamento ────────────────────────────────────────── */
@@ -467,7 +548,7 @@ namespace MeepleBoard.Services.Implementations
             CompletedAt = c.CompletedAt,
         };
 
-        private static CampaignDto MapToDtoWithDetails(Campaign c)
+        private static CampaignDto MapToDtoWithDetails(Campaign c, Guid viewerId)
         {
             var dto = MapToDto(c);
 
@@ -485,6 +566,9 @@ namespace MeepleBoard.Services.Implementations
             {
                 Id = cm.Id,
                 MatchId = cm.MatchId,
+                CanReadJournal = cm.Match?.MatchPlayers.Any(p => p.UserId == viewerId) ?? false,
+                CanEdit = c.CreatorId == viewerId || cm.Match?.CreatorId == viewerId,
+                CanRemove = c.CreatorId == viewerId || (cm.Match?.MatchPlayers.Any(p => p.UserId == viewerId) ?? false),
                 GameName = cm.Match?.Game?.Name,
                 MatchDate = cm.Match?.MatchDate ?? DateTime.MinValue,
                 SessionNumber = cm.SessionNumber,
@@ -492,14 +576,16 @@ namespace MeepleBoard.Services.Implementations
                 IsSoloGame = cm.Match?.IsSoloGame ?? false,
                 DurationInMinutes = cm.Match?.DurationInMinutes,
                 Location = cm.Match?.Location,
+                // The entry belongs to the match, not to the campaign, so it counts however the match got here.
+                ViewerRated = cm.Match?.JournalEntries?.Any(e => e.UserId == viewerId && e.PersonalRating.HasValue) ?? false,
             })
             .OrderBy(cm => cm.SessionNumber)
             .ThenBy(cm => cm.MatchDate)
             .ToList() ?? new();
 
-            // Une as avaliações de todos os membros (MatchJournalEntry) com o valor
-            // legado (Match.PersonalRating) só para partidas sem nenhuma entrada de
-            // diário ainda — mesma lógica do GameRepository.GetAveragePersonalRatingAsync.
+            // Média da campanha: todas as avaliações do diário das partidas da campanha (de qualquer participante,
+            // oficiais ou não) e, nas partidas sem nenhuma entrada de diário, o valor legado Match.PersonalRating.
+            // É própria da campanha e não segue as exclusões da média MeepleBoard.
             var allRatings = c.CampaignMatches?
                 .SelectMany(cm =>
                 {
@@ -524,20 +610,28 @@ namespace MeepleBoard.Services.Implementations
             return dto;
         }
 
-        private static JournalEntryDto MapJournalEntryToDto(MatchJournalEntry e) => new()
+        private static JournalEntryDto MapJournalEntryToDto(MatchJournalEntry e, Guid viewerId) => new()
         {
             Id = e.Id,
             UserId = e.UserId,
             UserName = e.User?.UserName ?? "Desconhecido",
             PersonalRating = e.PersonalRating,
-            Notes = e.Notes,
+            Notes = e.UserId == viewerId ? e.Notes : null,
             Tags = e.Tags,
-            PhotoUrls = e.PhotoUrls,
+            UnavailablePhotoCount = e.PhotoUrls.Count(url => !JournalPhotoReference.IsProtected(url)),
+            PhotoUrls = e.PhotoUrls.Where(JournalPhotoReference.IsProtected).Select(url => JournalPhotoReference.Path(e.MatchId, e.Id, url)).ToList(),
             CreatedAt = e.CreatedAt,
             UpdatedAt = e.UpdatedAt,
         };
 
         /* ── Helper de validação ─────────────────────────────────────────── */
+
+        // Management (remove members, complete, abandon, delete) belongs to whoever manages the campaign: Campaign.CreatorId.
+        private static void AssertIsManager(Campaign campaign, Guid userId)
+        {
+            if (campaign.CreatorId != userId)
+                throw new UnauthorizedAccessException("Só quem gere a campanha pode fazer isto.");
+        }
 
         private async Task AssertIsMemberAsync(Campaign campaign, Guid userId)
         {

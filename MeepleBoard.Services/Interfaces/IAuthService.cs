@@ -13,7 +13,7 @@ namespace MeepleBoard.Services.Interfaces
         /// <summary>
         /// Realiza o login do usuário.
         /// </summary>
-        Task<AuthenticationResultDto> LoginAsync(LoginDto loginDto, string deviceInfo);
+        Task<AuthenticationResultDto> LoginAsync(LoginDto loginDto, string deviceInfo, string? clientAddress = null);
 
         /// <summary>
         /// Confirma o e-mail do usuário com um token.
@@ -29,6 +29,12 @@ namespace MeepleBoard.Services.Interfaces
         /// Permite redefinir a senha usando um token de redefinição.
         /// </summary>
         Task<AuthenticationResultDto> ResetPasswordAsync(ResetPasswordDto resetPasswordDto);
+
+        /// <summary>PERF01: change the password (current one required); every session ends.</summary>
+        Task<AuthenticationResultDto> ChangePasswordAsync(Guid userId, string currentPassword, string newPassword);
+
+        /// <summary>PERF01: change the user name (same rules as registration).</summary>
+        Task<AuthenticationResultDto> ChangeUserNameAsync(Guid userId, string userName);
 
         Task<AuthenticationResultDto> ResendConfirmationEmailAsync(string email, bool isMobile);
 

@@ -24,10 +24,11 @@ namespace MeepleBoard.Services.Interfaces
         // ── Partidas ───────────────────────────────────────────────────────────
         Task AddMatchAsync(Guid campaignId, AddMatchToCampaignDto dto, Guid userId, CancellationToken ct = default);
         Task RemoveMatchAsync(Guid campaignId, Guid matchId, Guid userId, CancellationToken ct = default);
+        Task UpdateEncounterAsync(Guid campaignId, Guid matchId, UpdateCampaignEncounterDto dto, Guid userId, CancellationToken ct = default);
 
         // ── Diário ─────────────────────────────────────────────────────────────
         Task<JournalEntryDto> UpsertJournalEntryAsync(Guid matchId, UpsertJournalEntryDto dto, Guid userId, CancellationToken ct = default);
-        Task<IEnumerable<JournalEntryDto>> GetJournalEntriesAsync(Guid matchId, CancellationToken ct = default);
+        Task<IEnumerable<JournalEntryDto>> GetJournalEntriesAsync(Guid matchId, Guid userId, CancellationToken ct = default);
 
         /// <summary>Adiciona uma foto à entrada de diário do utilizador para esta partida (cria a entrada se ainda não existir).</summary>
         Task<JournalEntryDto> AddJournalPhotoAsync(Guid matchId, Guid userId, Stream fileStream, string fileName, CancellationToken ct = default);
