@@ -6,60 +6,37 @@ on:
       - develop
   workflow_dispatch:
 
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: meepleboard-api-qa
+  cancel-in-progress: false
+
 env:
-  AZURE_WEBAPP_NAME: meepleboard-api-qa
-  DOTNET_VERSION: '9.x'
-  API_PROJECT: './MeepleBoardApi/MeepleBoardApi.csproj'
-  PUBLISH_DIR: './publish'
+  AZURE_CONTAINER_APP: meepleboard-qa-api
+  AZURE_RESOURCE_GROUP: meepleboard-qa-rg
+  IMAGE_NAME: ghcr.io/rubenmpff/meepleboard-qa-api
+  QA_SQL_SERVER_NAME: meepleboard-qa-sql
+  QA_SQL_SERVER: meepleboard-qa-sql.database.windows.net,1433
+  QA_SQL_DATABASE: MeepleBoardQA
 
 jobs:
-  build:
-    name: Build API
-    runs-on: windows-latest
-
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: Restore dependencies
-        run: dotnet restore "${{ env.API_PROJECT }}"
-
-      - name: Build
-        run: dotnet build "${{ env.API_PROJECT }}" --configuration Release --no-restore
-
-      - name: Publish
-        run: dotnet publish "${{ env.API_PROJECT }}" --configuration Release --no-build --output "${{ env.PUBLISH_DIR }}"
-
-      - name: Upload deployment artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: meepleboard-api
-          path: ${{ env.PUBLISH_DIR }}
-
   # Isolated tests (no SQL, secrets or external services). Any failure stops the deploy.
   test:
     name: Test API
-    runs-on: windows-latest
-
-    permissions:
-      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET
+      - name: Setup .NET 9
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-version: '9.0.x'
 
       - name: Run test projects
         shell: pwsh
@@ -75,31 +52,137 @@ jobs:
           if ($failed.Count -gt 0) { throw "Failed test projects: $($failed -join ', ')" }
 
   deploy:
-    name: Deploy QA
-    runs-on: windows-latest
-    needs: [build, test]
-
-    permissions:
-      id-token: write
-      contents: read
+    name: Build, Migrate and Deploy QA
+    needs: test
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
-      - name: Download deployment artifact
-        uses: actions/download-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
         with:
-          name: meepleboard-api
-          path: ./publish
+          dotnet-version: '9.0.x'
+
+      - name: Install EF Core tools
+        run: dotnet tool install --tool-path "$RUNNER_TEMP/meepleboard-ef" dotnet-ef --version 9.0.2
+
+      - name: Generate idempotent migration script
+        working-directory: MeepleBoard.Infra.Data
+        env:
+          ASPNETCORE_ENVIRONMENT: QA
+          ConnectionStrings__DefaultConnection: 'Server=localhost;Database=MeepleBoardMigrationScript;Integrated Security=True;TrustServerCertificate=True;'
+        run: |
+          "$RUNNER_TEMP/meepleboard-ef/dotnet-ef" migrations script --idempotent --configuration Release --project . --startup-project ../MeepleBoardApi --context MeepleBoardDbContext --output "$RUNNER_TEMP/migrations-qa.sql"
+
+      - name: Upload SQL migration artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: migrations-qa
+          path: ${{ runner.temp }}/migrations-qa.sql
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ secrets.MEEPLEBOARDQAAPI_REGISTRY_USERNAME }}
+          password: ${{ secrets.MEEPLEBOARDQAAPI_REGISTRY_PASSWORD }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./MeepleBoardApi/Dockerfile
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
 
       - name: Login to Azure
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_7B1BF4C8930848F8A6104DD2E0C314F3 }}
-          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_30A586BBD0344CF1908BF0EDA3641686 }}
-          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_B38BE6FC45BC479A912035BEE2240482 }}
+          client-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.MEEPLEBOARDQAAPI_AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy to Azure Web App
-        uses: azure/webapps-deploy@v3
-        with:
-          app-name: ${{ env.AZURE_WEBAPP_NAME }}
-          slot-name: Production
-          package: ./publish
+      - name: Temporarily allow only this runner in QA SQL firewall
+        id: qa_firewall
+        run: |
+          ip=$(curl --ipv4 --fail --silent --show-error --max-time 15 https://api.ipify.org)
+          python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$ip"
+          rule="gha-qa-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          az sql server firewall-rule create --resource-group "$AZURE_RESOURCE_GROUP" --server "$QA_SQL_SERVER_NAME" --name "$rule" --start-ip-address "$ip" --end-ip-address "$ip" --output none
+
+      - name: Apply pending EF Core migrations to QA
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module -Name SqlServer -RequiredVersion 22.4.5.1 -Repository PSGallery -Scope CurrentUser -Force -AllowClobber
+          Import-Module SqlServer -RequiredVersion 22.4.5.1
+          $token = az account get-access-token --resource 'https://database.windows.net/' --query accessToken -o tsv
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token)) { throw 'Could not obtain an Azure SQL access token.' }
+          try {
+            for ($attempt = 1; $attempt -le 6; $attempt++) {
+              try {
+                Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -Query 'SELECT 1 AS Ready' -Encrypt Mandatory -ConnectionTimeout 15 -QueryTimeout 15 -AbortOnError -ErrorAction Stop | Out-Null
+                break
+              } catch {
+                if ($attempt -eq 6) { throw }
+                Start-Sleep -Seconds 10
+              }
+            }
+            Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -InputFile "$env:RUNNER_TEMP/migrations-qa.sql" -Encrypt Mandatory -ConnectionTimeout 60 -QueryTimeout 600 -AbortOnError -ErrorAction Stop
+            Write-Output 'EF migrations successfully applied to QA.'
+            # Use the official SQL resource embedded in the exact Hangfire assembly built with the API.
+            $assemblyPath = Join-Path $env:GITHUB_WORKSPACE 'MeepleBoardApi/bin/Release/net9.0/Hangfire.SqlServer.dll'
+            if (-not (Test-Path $assemblyPath)) { throw 'Hangfire SQL assembly not found in the API build.' }
+            $assembly = [System.Reflection.Assembly]::LoadFrom($assemblyPath)
+            $stream = $assembly.GetManifestResourceStream('Hangfire.SqlServer.Install.sql')
+            if ($null -eq $stream) { throw 'Hangfire SQL installation resource not found.' }
+            $reader = [System.IO.StreamReader]::new($stream)
+            try {
+              $script = $reader.ReadToEnd().Replace('$(HangFireSchema)', 'HangFire')
+              $hangfireSql = Join-Path $env:RUNNER_TEMP 'hangfire-qa.sql'
+              [System.IO.File]::WriteAllText($hangfireSql, $script)
+            } finally {
+              $reader.Dispose()
+            }
+            Invoke-Sqlcmd -ServerInstance $env:QA_SQL_SERVER -Database $env:QA_SQL_DATABASE -AccessToken $token -InputFile $hangfireSql -Encrypt Mandatory -ConnectionTimeout 60 -QueryTimeout 600 -AbortOnError -ErrorAction Stop
+            Write-Output 'Hangfire schema successfully prepared in QA.'
+          } finally {
+            Remove-Variable token -ErrorAction SilentlyContinue
+          }
+
+      - name: Remove temporary QA SQL firewall rule
+        if: ${{ always() && steps.qa_firewall.outcome != 'skipped' && steps.qa_firewall.outcome != '' }}
+        run: |
+          rule="gha-qa-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          existing=$(az sql server firewall-rule list --resource-group "$AZURE_RESOURCE_GROUP" --server "$QA_SQL_SERVER_NAME" --query "[?name=='$rule'].name" -o tsv)
+          if [ -n "$existing" ]; then
+            az sql server firewall-rule delete --resource-group "$AZURE_RESOURCE_GROUP" --server "$QA_SQL_SERVER_NAME" --name "$rule" --output none
+          fi
+
+      - name: Configure container registry
+        run: |
+          az containerapp registry set \
+            --name "$AZURE_CONTAINER_APP" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --server ghcr.io \
+            --username "${{ secrets.MEEPLEBOARDQAAPI_REGISTRY_USERNAME }}" \
+            --password "${{ secrets.MEEPLEBOARDQAAPI_REGISTRY_PASSWORD }}"
+
+      - name: Deploy to Azure Container Apps
+        run: |
+          az containerapp update \
+            --name "$AZURE_CONTAINER_APP" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --image "$IMAGE_NAME:${{ github.sha }}"
+
+      - name: Verify QA API responds
+        run: |
+          fqdn=$(az containerapp show --name "$AZURE_CONTAINER_APP" --resource-group "$AZURE_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+          test -n "$fqdn"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 10 --max-time 30 --output /dev/null "https://$fqdn/swagger/v1/swagger.json"
