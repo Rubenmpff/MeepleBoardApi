@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using AutoMapper;
+using MeepleBoard.CrossCutting.Availability;
 using MeepleBoard.CrossCutting.IoC;
 using MeepleBoard.CrossCutting.Security;
 using MeepleBoard.Domain.Entities;
@@ -38,6 +39,7 @@ var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<str
     ["Jwt:Issuer"] = "MeepleBoardDeviceTests", ["Jwt:Audience"] = "MeepleBoardDeviceTests"
 }).Build();
 builder.Services.AddInfrastructure(config);
+builder.Services.AddServerAvailability(connection);
 builder.Services.AddFriendRankings();
 builder.Services.AddIdentityConfiguration(config);
 builder.Services.Configure<JwtSettings>(o => { o.Key = config["JWT_KEY"]!; o.Issuer = config["Jwt:Issuer"]!; o.Audience = config["Jwt:Audience"]!; o.ExpiryMinutes = 30; });
@@ -54,7 +56,7 @@ builder.Services.AddSingleton<Hangfire.IBackgroundJobClient, DisabledBackgroundJ
 // The only job that runs is the real session auto-close job, on a timer (Hangfire runs it in production).
 if (!args.Contains("--verify") && !args.Contains("--audit-only")) builder.Services.AddHostedService<DeviceSessionAutoClose>();
 await using var app = builder.Build();
-app.UseCors(); app.UseAuthentication(); MeepleBoardApi.LegalAcceptanceGate.UseLegalAcceptanceGate(app); app.UseRateLimiter(); app.UseAuthorization(); app.MapControllers();
+app.UseServerAvailability(); app.UseCors(); app.UseAuthentication(); MeepleBoardApi.LegalAcceptanceGate.UseLegalAcceptanceGate(app); app.UseRateLimiter(); app.UseAuthorization(); app.MapControllers();
 app.MapGet("/device-test/health", () => new { environment = "DeviceTests", database = "MeepleBoard_DeviceTests", externalDelivery = false });
 SessionCloseFixture.Map(app, dataPath);
 AccountDeletionFixture.Map(app, dataPath);
@@ -63,6 +65,8 @@ DisposableFixture.Map(app, dataPath);
 FriendRankingEndpoints.Map(app);
 PersonalTagEndpoints.Map(app);
 await DeviceDatabase.Prepare(app.Services, dataPath, connection);
+// The database is prepared before the server listens here, so it is ready from the first request.
+app.Services.GetRequiredService<MeepleBoard.CrossCutting.Availability.ServerReadiness>().MarkReady();
 if (args.Contains("--audit-only")) return;
 Console.WriteLine("DeviceTests ready on port 5099; synthetic accounts: " + Path.Combine(dataPath, "accounts.json"));
 // The integrated scenarios (SqlHttpChecks) wrote to the roteiro accounts (accounts.json); they are retired: every
