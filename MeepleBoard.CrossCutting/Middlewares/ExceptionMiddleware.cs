@@ -1,3 +1,4 @@
+using MeepleBoard.CrossCutting.Availability;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using System.Net;
@@ -25,6 +26,17 @@ namespace MeepleBoard.CrossCutting.Middlewares
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
                 // O cliente fechou a ligação: não é um erro do servidor e já não há a quem responder.
+            }
+            catch (Exception ex) when (TransientDatabaseError.Is(ex) && !context.Response.HasStarted)
+            {
+                // O servidor funciona mas a base de dados está momentaneamente indisponível: «tenta daqui a pouco», não «erro interno».
+                _logger.LogWarning("Base de dados temporariamente indisponível em {Method} {Path}", context.Request.Method, context.Request.Path);
+                await ServerAvailabilityMiddleware.Write(context, 503, new
+                {
+                    success = false,
+                    code = "server_unavailable",
+                    message = "O serviço está temporariamente indisponível. Tenta novamente dentro de momentos."
+                }, ServerAvailabilityMiddleware.UnavailableRetryAfterSeconds);
             }
             catch (Exception ex)
             {
