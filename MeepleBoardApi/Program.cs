@@ -1,6 +1,8 @@
 ﻿
 using AspNetCoreRateLimit;
 using MeepleBoardApi;
+using MeepleBoardApi.Startup;
+using MeepleBoard.CrossCutting.Availability;
 using Hangfire;
 using Hangfire.Dashboard;
 using MeepleBoard.CrossCutting.IoC;
@@ -281,17 +283,14 @@ var bggHeavyWorkerCount =
             "Hangfire:BggHeavyWorkerCount")
         ?? 1);
 
-// Jobs normais da aplicação.
-builder.Services.AddHangfireServer(options =>
+// Os servidores Hangfire só arrancam depois de a base de dados estar preparada (ver Startup/MeepleBoardStartup):
+// criar o storage SQL do Hangfire abre uma ligação, e um servidor registado como hosted service arrancaria
+// antes do Kestrel, deixando a API muda enquanto uma base de dados em pausa acorda.
+var hangfireServers = new List<HangfireServerDefinition>
 {
-    options.WorkerCount =
-        defaultWorkerCount;
-
-    options.Queues =
-    [
-        "default"
-    ];
-});
+    // Jobs normais da aplicação.
+    new(defaultWorkerCount, ["default"])
+};
 
 // Operações pesadas BGG.
 //
@@ -309,23 +308,30 @@ var enableBggHeavyJobs =
 
 if (enableBggHeavyJobs)
 {
-    builder.Services.AddHangfireServer(options =>
-    {
-        options.WorkerCount =
-            bggHeavyWorkerCount;
-
-        options.Queues =
-        [
-            "bgg-rebuild",
-            "bgg-catalog"
-        ];
-    });
+    hangfireServers.Add(new(bggHeavyWorkerCount, ["bgg-rebuild", "bgg-catalog"]));
 }
 else if (isDevelopment)
 {
     Console.WriteLine(
         "Hangfire BGG heavy workers desativados em Development.");
 }
+
+// ======================================================
+// DISPONIBILIDADE E ARRANQUE
+// ======================================================
+//
+// A API escuta logo ao arrancar. O que precisa da base de dados (storage e jobs do Hangfire, seeders)
+// corre em segundo plano, com novas tentativas; até terminar, /MeepleBoard/health/ready responde «starting»
+// e os pedidos recebem 503 server_starting (sem chegar aos controladores).
+
+builder.Services.AddServerAvailability(connectionString);
+builder.Services.AddSingleton(sp => MeepleBoardStartup.CreatePlan(
+    sp,
+    connectionString,
+    hangfireServers,
+    // Os utilizadores de TESTE só são criados em Development e QA (nunca em Production).
+    seedTestUsers: isDevelopment || isQa));
+builder.Services.AddHostedService<StartupInitializer>();
 
 // ======================================================
 // CREDENCIAIS DO DASHBOARD DO HANGFIRE
@@ -378,6 +384,9 @@ app.UseForwardedHeaders();
 // ======================================================
 
 app.UseMiddleware<ExceptionMiddleware>();
+
+// Health (live/ready) e o «a iniciar» antes de limites, autenticação e base de dados.
+app.UseServerAvailability();
 
 // ======================================================
 // SWAGGER
@@ -477,21 +486,34 @@ app.UseAuthorization();
 
 if (isDevelopment || isQa)
 {
-    app.UseHangfireDashboard(
-        "/hangfire",
-        new DashboardOptions
+    // Montado só no primeiro pedido depois do arranque: o dashboard obtém o storage do Hangfire, que liga à base de dados.
+    var hangfireDashboard = new Lazy<RequestDelegate>(() =>
+    {
+        var dashboardApp = ((IApplicationBuilder)app).New();
+        dashboardApp.UseHangfireDashboard(
+            "/hangfire",
+            new DashboardOptions
+            {
+                Authorization =
+                [
+                    new HangfireDashboardBasicAuthFilter(
+                        hangfireUsername!,
+                        hangfirePassword!)
+                ],
+                IsReadOnlyFunc = _ => false,
+                DashboardTitle = "MeepleBoard Hangfire"
+            });
+        dashboardApp.Run(context =>
         {
-            Authorization =
-            [
-                new HangfireDashboardBasicAuthFilter(
-                    hangfireUsername!,
-                    hangfirePassword!)
-            ],
-
-            IsReadOnlyFunc = _ => false,
-
-            DashboardTitle = "MeepleBoard Hangfire"
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return Task.CompletedTask;
         });
+        return dashboardApp.Build();
+    });
+
+    app.UseWhen(
+        context => context.Request.Path.StartsWithSegments("/hangfire"),
+        branch => branch.Run(context => hangfireDashboard.Value(context)));
 }
 
 // ======================================================
@@ -566,80 +588,7 @@ app.MapGet(
             message = "MeepleBoard API está a funcionar."
         }));
 
-// ======================================================
-// JOBS RECORRENTES
-// ======================================================
-//
-// Os recurring jobs são registados em todos os ambientes.
-//
-// Nota:
-// BggSearchTokenRebuildJob NÃO é recorrente.
-// O rebuild completo dos tokens deve ser disparado manualmente
-// ou através de uma operação administrativa controlada.
-
-RecurringJob.AddOrUpdate<UserCleanupJob>(
-    "user-cleanup",
-    job => job.ExecuteAsync(),
-    Cron.Daily());
-
-RecurringJob.AddOrUpdate<SessionCleanupJob>(
-    "session-cleanup",
-    job => job.ExecuteAsync(
-        CancellationToken.None),
-    Cron.Hourly());
-
-// Termina sessões 24 h após a hora marcada (ou à hora escolhida, até 48 h).
-RecurringJob.AddOrUpdate<SessionAutoCloseJob>(
-    "session-auto-close",
-    job => job.ExecuteAsync(
-        CancellationToken.None),
-    "*/5 * * * *");
-
-RecurringJob.AddOrUpdate<MatchCleanupJob>(
-    "match-cleanup",
-    job => job.ExecuteAsync(
-        CancellationToken.None),
-    Cron.Hourly());
-
-RecurringJob.AddOrUpdate<BGGSyncJob>(
-    "bgg-sync",
-    job => job.ExecuteAsync(
-        CancellationToken.None),
-    Cron.Daily());
-
-// A importação completa do catálogo BGG não é recorrente.
-// Será disparada apenas quando um administrador disponibilizar
-// um novo dump/ficheiro BGG.
-//
-// Remove também uma eventual configuração antiga ainda guardada
-// no storage do Hangfire, para impedir execuções automáticas futuras.
-RecurringJob.RemoveIfExists(
-    "bgg-game-catalog-import");
-
-// ======================================================
-// SEED DA BASE DE DADOS
-// ======================================================
-
-// As Roles são necessárias em qualquer ambiente.
-//
-// Development ✅
-// QA          ✅
-// Production  ✅
-
-await UserSeeder.SeedRolesAsync(app.Services);
-
-// Os utilizadores de TESTE só são criados em:
-//
-// Development ✅
-// QA          ✅
-// Production  ❌
-
-if (isDevelopment || isQa)
-{
-    await UserSeeder.SeedTestUsersAsync(
-        app.Services,
-        configuration);
-}
+// Jobs recorrentes e seeders: registados pelo arranque em segundo plano (Startup/MeepleBoardStartup).
 
 // ======================================================
 // EXECUÇÃO
