@@ -261,6 +261,32 @@ foreach (var (method, path, body, _) in experienceRoutes)
     await Check($"visitor is refused: {method} {path}", async () => { await Expect(method, path, null, HttpStatusCode.Unauthorized, body); });
 foreach (var (method, path, body, _) in experienceRoutes.Where(r => r.Admin))
     await Check($"moderation is for administrators: {method} {path}", async () => { await Expect(method, path, f.Peer, HttpStatusCode.Forbidden, body); });
+// BGG catalogue administration: every route is for administrators, whatever the app shows (no screen in the app).
+var catalogRun = Guid.NewGuid();
+var catalogRoutes = new (HttpMethod Method, string Path)[] {
+    (HttpMethod.Post, "/MeepleBoard/admin/bgg/catalog/imports"), (HttpMethod.Get, "/MeepleBoard/admin/bgg/catalog/imports"),
+    (HttpMethod.Get, $"/MeepleBoard/admin/bgg/catalog/imports/{catalogRun}"), (HttpMethod.Post, $"/MeepleBoard/admin/bgg/catalog/imports/{catalogRun}/resume"),
+    (HttpMethod.Post, $"/MeepleBoard/admin/bgg/catalog/imports/{catalogRun}/cancel"), (HttpMethod.Post, $"/MeepleBoard/admin/bgg/catalog/imports/{catalogRun}/publish"),
+    (HttpMethod.Post, "/MeepleBoard/admin/bgg/catalog/rollback"), (HttpMethod.Post, "/MeepleBoard/admin/bgg/catalog/previous/discard"),
+    (HttpMethod.Get, "/MeepleBoard/admin/bgg/catalog/state"), (HttpMethod.Get, "/MeepleBoard/admin/bgg/catalog/audit"),
+    (HttpMethod.Post, "/MeepleBoard/admin/bgg/catalog/enrich"),
+};
+foreach (var (method, path) in catalogRoutes)
+    await Check($"catalogue administration refuses visitors and non-administrators: {method} {path}", async () => {
+        await Expect(method, path, null, HttpStatusCode.Unauthorized);
+        await Expect(method, path, f.Peer, HttpStatusCode.Forbidden);
+    });
+await Check("the admin audit has no route that changes or deletes it", async () => {
+    foreach (var method in new[] { HttpMethod.Put, HttpMethod.Patch, HttpMethod.Delete, HttpMethod.Post })
+    {
+        using var response = await Request(method, "/MeepleBoard/admin/bgg/catalog/audit", f.Admin);
+        Assert(response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotFound, $"{method} audit: {response.StatusCode}");
+    }
+    var writes = typeof(MeepleBoardApi.Controllers.BggCatalogAdminController).GetMethods()
+        .SelectMany(m => m.GetCustomAttributes<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>(), (m, a) => (a.Template ?? "", a.HttpMethods))
+        .Where(x => x.Item1.Contains("audit", StringComparison.OrdinalIgnoreCase) && !x.HttpMethods.SequenceEqual(new[] { "GET" }));
+    Assert(!writes.Any(), "audit routes are GET only");
+});
 foreach (var user in new[] { f.Outsider, f.SessionMember, f.CampaignMember })
     await Check("only players of the match manage a publication: " + user, async () => {
         await Expect(HttpMethod.Get, publication, user, HttpStatusCode.Forbidden);
