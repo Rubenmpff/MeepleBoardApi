@@ -452,6 +452,12 @@ public class BGGService : IBGGService
         return result;
     }
 
+    public Task<List<GameSuggestionDto>> SearchSuggestionPoolAsync(
+        string query,
+        int maxCandidates,
+        CancellationToken cancellationToken = default) =>
+        RankedSuggestionsAsync(query, Math.Clamp(maxCandidates, 1, 100), throwOnError: true, cancellationToken);
+
     private async Task<List<GameSuggestionDto>> SearchGameSuggestionsFromBggAsync(
         string query,
         int offset,
@@ -460,204 +466,17 @@ public class BGGService : IBGGService
     {
         try
         {
-            var normalizedQuery = NormalizeSearchText(query);
-
-            if (string.IsNullOrWhiteSpace(normalizedQuery))
-                return new();
-
             var safeOffset = Math.Max(0, offset);
             var safeLimit = Math.Clamp(limit, 1, 50);
-
-            // -----------------------------------------------------------------
-            // 1) /search do BGG: descobrir TODOS os candidatos e os respetivos
-            //    nomes. O próprio /search já traz o nome primário e o ano.
-            //
-            //    IMPORTANTE:
-            //    Não confiamos na ordem bruta do BGG.
-            //    Primeiro ordenamos os candidatos pelo texto da pesquisa.
-            // -----------------------------------------------------------------
-            var url =
-                $"search?query={Uri.EscapeDataString(query.Trim())}&type=boardgame,boardgameexpansion";
-
-            var response =
-                await GetWithRetryAsync(url, cancellationToken);
-
-            if (!IsXml(response))
-            {
-                _logger.LogWarning(
-                    "⚠️ Resposta inesperada do BGG em SearchGameSuggestions: {Response}",
-                    response);
-
-                return new();
-            }
-
-            var xml = XDocument.Parse(response);
-
-            var searchCandidates = xml
-                .Descendants("item")
-                .Select(item =>
-                {
-                    var idStr = item.Attribute("id")?.Value;
-
-                    var primaryName = item
-                        .Elements("name")
-                        .FirstOrDefault(n =>
-                            n.Attribute("type")?.Value == "primary")
-                        ?.Attribute("value")
-                        ?.Value;
-
-                    // Em alguns resultados o BGG pode não marcar explicitamente
-                    // o name como primary; usamos o primeiro nome como fallback.
-                    primaryName ??= item
-                        .Elements("name")
-                        .FirstOrDefault()
-                        ?.Attribute("value")
-                        ?.Value;
-
-                    if (string.IsNullOrWhiteSpace(idStr) ||
-                        string.IsNullOrWhiteSpace(primaryName))
-                    {
-                        return null;
-                    }
-
-                    return new
-                    {
-                        Id = idStr,
-                        Name = primaryName,
-                        NormalizedName = NormalizeSearchText(primaryName),
-                        TextScore = CalculateSearchCandidateTextScore(
-                            primaryName,
-                            normalizedQuery)
-                    };
-                })
-                .Where(x => x != null)
-                .GroupBy(x => x!.Id)
-                .Select(g => g.First()!)
-                .Where(x => x.TextScore > double.MinValue)
-                .ToList();
-
-            if (searchCandidates.Count == 0)
-                return new();
-
-            /*
-             * Aqui está a diferença importante em relação à versão anterior:
-             *
-             * ANTES:
-             *   pegávamos nos primeiros 40/80 IDs que o BGG devolvia.
-             *
-             * AGORA:
-             *   ordenamos TODOS os resultados leves do /search pelo nome
-             *   e só depois escolhemos os candidatos que merecem ir ao /thing.
-             *
-             * Assim "ro" favorece:
-             *   Root
-             *   Robinson Crusoe
-             *   Roll for the Galaxy
-             *   Roll Player
-             *   Rococo
-             *   RoboRally
-             *
-             * em vez de jogos onde "ro" aparece perdido no meio do nome.
-             */
-            var requiredResults = safeOffset + safeLimit;
-
-            var candidatePoolSize = Math.Clamp(
-                Math.Max(60, requiredResults + 40),
-                60,
-                100);
-
-            var candidateIds = searchCandidates
-                .OrderByDescending(x => x.TextScore)
-                .ThenBy(x => x.NormalizedName.Length)
-                .ThenBy(x => x.NormalizedName)
-                .Take(candidatePoolSize)
-                .Select(x => x.Id)
-                .ToList();
-
-            if (candidateIds.Count == 0)
-                return new();
-
-            // -----------------------------------------------------------------
-            // 2) /thing: só agora vamos buscar stats/popularidade dos melhores
-            //    candidatos textuais.
-            // -----------------------------------------------------------------
-            var suggestions = new List<GameSuggestionDto>();
-
-            const int batchSize = 20;
-
-            for (var i = 0;
-                 i < candidateIds.Count;
-                 i += batchSize)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var batch = candidateIds
-                    .Skip(i)
-                    .Take(batchSize)
-                    .ToList();
-
-                var detailUrl =
-                    $"thing?id={string.Join(",", batch)}&stats=1&type=boardgame,boardgameexpansion";
-
-                var detailResponse =
-                    await GetWithRetryAsync(
-                        detailUrl,
-                        cancellationToken);
-
-                if (!IsXml(detailResponse))
-                {
-                    _logger.LogWarning(
-                        "⚠️ Resposta inesperada do BGG em SearchGameSuggestions (/thing)");
-
-                    continue;
-                }
-
-                var detailXml =
-                    XDocument.Parse(detailResponse);
-
-                foreach (var item in detailXml.Descendants("item"))
-                {
-                    var suggestion =
-                        ParseGameSuggestionItem(item);
-
-                    if (suggestion != null)
-                        suggestions.Add(suggestion);
-                }
-            }
-
-            if (suggestions.Count == 0)
-                return new();
-
-            // -----------------------------------------------------------------
-            // 3) Ranking final MeepleBoard:
-            //    texto + popularidade + jogo base/expansão + rating.
-            // -----------------------------------------------------------------
-            var rankedResults = suggestions
-                .Select(game => new
-                {
-                    Game = game,
-                    Score = CalculateSearchScore(
-                        game,
-                        normalizedQuery)
-                })
-                .Where(x => x.Score > double.MinValue)
-                .OrderByDescending(x => x.Score)
-                .ThenByDescending(x => x.Game.RatingsCount ?? 0)
-                .ThenBy(x => x.Game.IsExpansion)
-                .ThenBy(x => x.Game.Name)
-                .Skip(safeOffset)
-                .Take(safeLimit)
-                .Select(x => x.Game)
-                .ToList();
-
+            var candidatePoolSize = Math.Clamp(Math.Max(60, safeOffset + safeLimit + 40), 60, 100);
+            var ranked = await RankedSuggestionsAsync(query, candidatePoolSize, throwOnError: false, cancellationToken);
+            var page = ranked.Skip(safeOffset).Take(safeLimit).ToList();
             _logger.LogInformation(
-                "🔎 BGG Search '{Query}': {SearchCount} resultados leves -> {CandidateCount} candidatos detalhados -> {ResultCount} resultados finais.",
+                "🔎 BGG Search '{Query}': {CandidateCount} candidatos ordenados -> {ResultCount} resultados finais.",
                 query,
-                searchCandidates.Count,
-                suggestions.Count,
-                rankedResults.Count);
-
-            return rankedResults;
+                ranked.Count,
+                page.Count);
+            return page;
         }
         catch (OperationCanceledException)
         {
@@ -674,6 +493,200 @@ public class BGGService : IBGGService
 
             return new();
         }
+    }
+
+    /// <summary>
+    /// /search, then /thing for the <paramref name="maxCandidates"/> best text matches, ranked by text, popularity,
+    /// base game/expansion and rating. Not paged.
+    /// </summary>
+    private async Task<List<GameSuggestionDto>> RankedSuggestionsAsync(
+        string query,
+        int maxCandidates,
+        bool throwOnError,
+        CancellationToken cancellationToken)
+    {
+        var normalizedQuery = NormalizeSearchText(query);
+
+        if (string.IsNullOrWhiteSpace(normalizedQuery))
+            return new();
+
+
+        // -----------------------------------------------------------------
+        // 1) /search do BGG: descobrir TODOS os candidatos e os respetivos
+        //    nomes. O próprio /search já traz o nome primário e o ano.
+        //
+        //    IMPORTANTE:
+        //    Não confiamos na ordem bruta do BGG.
+        //    Primeiro ordenamos os candidatos pelo texto da pesquisa.
+        // -----------------------------------------------------------------
+        var url =
+            $"search?query={Uri.EscapeDataString(query.Trim())}&type=boardgame,boardgameexpansion";
+
+        var response =
+            await GetWithRetryAsync(url, cancellationToken);
+
+        if (!IsXml(response))
+        {
+            _logger.LogWarning(
+                "⚠️ Resposta inesperada do BGG em SearchGameSuggestions: {Response}",
+                response);
+
+            if (throwOnError) throw new HttpRequestException("BGG /search returned no XML.");
+            return new();
+        }
+
+        var xml = XDocument.Parse(response);
+
+        var searchCandidates = xml
+            .Descendants("item")
+            .Select(item =>
+            {
+                var idStr = item.Attribute("id")?.Value;
+
+                var primaryName = item
+                    .Elements("name")
+                    .FirstOrDefault(n =>
+                        n.Attribute("type")?.Value == "primary")
+                    ?.Attribute("value")
+                    ?.Value;
+
+                // Em alguns resultados o BGG pode não marcar explicitamente
+                // o name como primary; usamos o primeiro nome como fallback.
+                primaryName ??= item
+                    .Elements("name")
+                    .FirstOrDefault()
+                    ?.Attribute("value")
+                    ?.Value;
+
+                if (string.IsNullOrWhiteSpace(idStr) ||
+                    string.IsNullOrWhiteSpace(primaryName))
+                {
+                    return null;
+                }
+
+                return new
+                {
+                    Id = idStr,
+                    Name = primaryName,
+                    NormalizedName = NormalizeSearchText(primaryName),
+                    TextScore = CalculateSearchCandidateTextScore(
+                        primaryName,
+                        normalizedQuery)
+                };
+            })
+            .Where(x => x != null)
+            .GroupBy(x => x!.Id)
+            .Select(g => g.First()!)
+            .Where(x => x.TextScore > double.MinValue)
+            .ToList();
+
+        if (searchCandidates.Count == 0)
+            return new();
+
+        /*
+         * Aqui está a diferença importante em relação à versão anterior:
+         *
+         * ANTES:
+         *   pegávamos nos primeiros 40/80 IDs que o BGG devolvia.
+         *
+         * AGORA:
+         *   ordenamos TODOS os resultados leves do /search pelo nome
+         *   e só depois escolhemos os candidatos que merecem ir ao /thing.
+         *
+         * Assim "ro" favorece:
+         *   Root
+         *   Robinson Crusoe
+         *   Roll for the Galaxy
+         *   Roll Player
+         *   Rococo
+         *   RoboRally
+         *
+         * em vez de jogos onde "ro" aparece perdido no meio do nome.
+         */
+        var candidateIds = searchCandidates
+            .OrderByDescending(x => x.TextScore)
+            .ThenBy(x => x.NormalizedName.Length)
+            .ThenBy(x => x.NormalizedName)
+            .Take(maxCandidates)
+            .Select(x => x.Id)
+            .ToList();
+
+        if (candidateIds.Count == 0)
+            return new();
+
+        // -----------------------------------------------------------------
+        // 2) /thing: só agora vamos buscar stats/popularidade dos melhores
+        //    candidatos textuais.
+        // -----------------------------------------------------------------
+        var suggestions = new List<GameSuggestionDto>();
+
+        const int batchSize = 20;
+
+        for (var i = 0;
+             i < candidateIds.Count;
+             i += batchSize)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var batch = candidateIds
+                .Skip(i)
+                .Take(batchSize)
+                .ToList();
+
+            var detailUrl =
+                $"thing?id={string.Join(",", batch)}&stats=1&type=boardgame,boardgameexpansion";
+
+            var detailResponse =
+                await GetWithRetryAsync(
+                    detailUrl,
+                    cancellationToken);
+
+            if (!IsXml(detailResponse))
+            {
+                _logger.LogWarning(
+                    "⚠️ Resposta inesperada do BGG em SearchGameSuggestions (/thing)");
+
+                if (throwOnError) throw new HttpRequestException("BGG /thing returned no XML.");
+                continue;
+            }
+
+            var detailXml =
+                XDocument.Parse(detailResponse);
+
+            foreach (var item in detailXml.Descendants("item"))
+            {
+                var suggestion =
+                    ParseGameSuggestionItem(item);
+
+                if (suggestion != null)
+                    suggestions.Add(suggestion);
+            }
+        }
+
+        if (suggestions.Count == 0)
+            return new();
+
+        // -----------------------------------------------------------------
+        // 3) Ranking final MeepleBoard:
+        //    texto + popularidade + jogo base/expansão + rating.
+        // -----------------------------------------------------------------
+        var rankedResults = suggestions
+            .Select(game => new
+            {
+                Game = game,
+                Score = CalculateSearchScore(
+                    game,
+                    normalizedQuery)
+            })
+            .Where(x => x.Score > double.MinValue)
+            .OrderByDescending(x => x.Score)
+            .ThenByDescending(x => x.Game.RatingsCount ?? 0)
+            .ThenBy(x => x.Game.IsExpansion)
+            .ThenBy(x => x.Game.Name)
+            .Select(x => x.Game)
+            .ToList();
+
+        return rankedResults;
     }
 
     /// <summary>

@@ -251,6 +251,12 @@ namespace MeepleBoard.CrossCutting.IoC
             services.AddScoped<ICatalogImportRepository, CatalogImportRepository>();
             services.AddScoped<ICatalogImportService, CatalogImportService>();
 
+            // Pesquisa no BGG só para o que o catálogo local não conhece (cache, partilha e limite de pedidos).
+            services.Configure<BggSearchFallbackOptions>(
+                configuration.GetSection(BggSearchFallbackOptions.Section));
+            services.AddHttpContextAccessor();
+            services.AddSingleton<BggSearchFallback>();
+
             /* =========================================================
                JOBS HANGFIRE
             ========================================================== */

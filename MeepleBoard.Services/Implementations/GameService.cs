@@ -1,4 +1,5 @@
-﻿
+﻿using MeepleBoard.Services.Catalog;
+
 using AutoMapper;
 using Hangfire;
 using MeepleBoard.Domain.Entities;
@@ -30,6 +31,8 @@ namespace MeepleBoard.Services.Implementations
         private static readonly TimeSpan LazyEnrichmentThrottle =
             TimeSpan.FromMinutes(10);
 
+        private readonly BggSearchFallback _bggSearchFallback;
+
         public GameService(
             IGameRepository gameRepository,
             IBGGService bggService,
@@ -37,8 +40,10 @@ namespace MeepleBoard.Services.Implementations
             IBackgroundJobClient backgroundJobs,
             IMemoryCache cache,
             IMapper mapper,
-            ILogger<GameService> logger)
+            ILogger<GameService> logger,
+            BggSearchFallback bggSearchFallback)
         {
+            _bggSearchFallback = bggSearchFallback;
             _gameRepository =
                 gameRepository ??
                 throw new ArgumentNullException(
@@ -513,7 +518,34 @@ namespace MeepleBoard.Services.Implementations
                 return FilterSortAndPageLocalSuggestions(local.Where(g => g.BGGId.HasValue).Select(MapLocalGameToSuggestion),
                     normalizedQuery, 0, 100, isExpansion, safePlayerCount, safeMinBggRating, NormalizeSearchSort(sort)).Count;
             }
-            return await _gameSearchCatalogService.CountAsync(query.Trim(), isExpansion, safePlayerCount, safeMinBggRating, ct);
+            var catalogCount = await _gameSearchCatalogService.CountAsync(query.Trim(), isExpansion, safePlayerCount, safeMinBggRating, ct);
+            if (catalogCount > 0) return catalogCount;
+            var fallbackPool = await BggFallbackPoolAsync(normalizedQuery, query.Trim(), ct);
+            return fallbackPool is null
+                ? 0
+                : FilterSortAndPageLocalSuggestions(fallbackPool, normalizedQuery, 0, int.MaxValue, isExpansion, safePlayerCount,
+                    safeMinBggRating, NormalizeSearchSort(sort)).Count;
+        }
+
+        /// <summary>
+        /// BGG's games for a query the local catalogue does not know at all (no text match, whatever the filters), or null.
+        /// Shared, cached and rate-limited by <see cref="BggSearchFallback"/>; it never imports anything.
+        /// </summary>
+        private async Task<IReadOnlyList<GameSuggestionDto>?> BggFallbackPoolAsync(string normalizedQuery, string query, CancellationToken ct)
+        {
+            if (!_bggSearchFallback.Applies(normalizedQuery)) return null;
+            if (await _gameSearchCatalogService.CountAsync(query, null, null, null, ct) > 0) return null;
+            var fallback = await _bggSearchFallback.GetAsync(normalizedQuery, query, ct);
+            return fallback.Available ? fallback.Pool : null;
+        }
+
+        /// <summary>Shows the local game (its id, cover, MeepleBoard data) in place of a suggestion that already exists locally.</summary>
+        private async Task<List<GameSuggestionDto>> OverlayLocalGamesAsync(IReadOnlyList<GameSuggestionDto> page, string query, bool? isExpansion, CancellationToken ct)
+        {
+            if (page.Count == 0) return [];
+            var local = await SearchLocalGamesAsync(query, isExpansion, 0, 100, ct);
+            var byBggId = local.Where(g => g.BGGId.HasValue).GroupBy(g => g.BGGId!.Value).ToDictionary(g => g.Key, g => MapLocalGameToSuggestion(g.First()));
+            return page.Select(x => byBggId.TryGetValue(x.BggId, out var mine) ? mine : x).ToList();
         }
 
 
@@ -855,6 +887,19 @@ namespace MeepleBoard.Services.Implementations
 
             if (catalogResults.Count == 0)
             {
+                var fallbackPool = await BggFallbackPoolAsync(normalizedQuery, trimmedQuery, cancellationToken);
+                if (fallbackPool is not null)
+                {
+                    // Same filters, order and pages as the catalogue; the total uses the same pool (CountSuggestionsAsync).
+                    var fallbackPage = FilterSortAndPageLocalSuggestions(fallbackPool, normalizedQuery, safeOffset, safeLimit,
+                        isExpansion, safePlayerCount, safeMinBggRating, normalizedSort);
+                    var fallbackResult = await OverlayLocalGamesAsync(fallbackPage, trimmedQuery, isExpansion, cancellationToken);
+                    _logger.LogInformation(
+                        "🔎 SearchSuggestions '{Query}': catálogo sem o jogo; fallback BGG {PoolCount} -> {ResultCount} resultados.",
+                        query, fallbackPool.Count, fallbackResult.Count);
+                    return fallbackResult;
+                }
+
                 _logger.LogInformation(
                     "🔎 SearchSuggestions '{Query}': 0 resultados no catálogo.",
                     query);

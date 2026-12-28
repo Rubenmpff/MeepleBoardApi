@@ -36,7 +36,8 @@ if (sqlCheck != null) { await DeviceSqlChecks.Run(connection, dataPath, sqlCheck
 var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
     ["ConnectionStrings:DefaultConnection"] = connection,
     ["JWT_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)),
-    ["Jwt:Issuer"] = "MeepleBoardDeviceTests", ["Jwt:Audience"] = "MeepleBoardDeviceTests"
+    ["Jwt:Issuer"] = "MeepleBoardDeviceTests", ["Jwt:Audience"] = "MeepleBoardDeviceTests",
+    ["Bgg:SearchFallback:Enabled"] = "false" // offline host: the catalogue alone answers
 }).Build();
 builder.Services.AddInfrastructure(config);
 builder.Services.AddServerAvailability(connection);
@@ -450,4 +451,7 @@ public class OfflineCatalog(MeepleBoardDbContext db, IMapper mapper) : IBGGServi
     public async Task<List<MeepleBoard.Services.DTOs.GameDto>> GetGamesByIdsAsync(List<string> ids, CancellationToken ct = default) => mapper.Map<List<MeepleBoard.Services.DTOs.GameDto>>(await db.Games.Where(g => ids.Contains(g.BGGId.ToString()!)).ToListAsync(ct));
     public async Task<List<MeepleBoard.Services.DTOs.GameDto>> SearchGamesAsync(string name, CancellationToken ct = default) => mapper.Map<List<MeepleBoard.Services.DTOs.GameDto>>(await db.Games.Where(g => g.Name.Contains(name)).ToListAsync(ct));
     public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> SearchGameSuggestionsAsync(string query, int offset = 0, int limit = 10, CancellationToken ct = default) => Task.FromResult(new List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>());
+    // Offline: BGG never answers here, so the search fallback reports «unavailable» (the catalogue alone answers).
+    public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> SearchSuggestionPoolAsync(string query, int maxCandidates, CancellationToken ct = default) =>
+        Task.FromException<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>>(new HttpRequestException("Offline device test host: no BGG."));
 }
