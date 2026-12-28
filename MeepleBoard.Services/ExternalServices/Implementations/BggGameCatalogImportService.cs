@@ -1,476 +1,232 @@
 ﻿using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Interfaces;
+using MeepleBoard.Services.Catalog;
 using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.ExternalServices.Interfaces;
-using Microsoft.Extensions.Logging;
 using System.Globalization;
 using System.IO.Compression;
-using System.Net;
+using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace MeepleBoard.Services.ExternalServices.Implementations
 {
+    /// <summary>
+    /// Reads the official BGG ranks dump (CSV, or a ZIP holding one CSV) uploaded by an administrator. Inspection rejects
+    /// anything unsafe or not a dump before it is stored; reading yields the parsed rows for staging. The CSV rules
+    /// (columns and aliases, parsing, name normalisation) are the ones the catalogue has always used.
+    /// </summary>
     public class BggGameCatalogImportService
         : IBggGameCatalogImportService
     {
-        private const int ImportBatchSize = 2000;
+        private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
+        private const int MaximumNameLength = 500;
 
-        private readonly HttpClient _httpClient;
-        private readonly IGameSearchCatalogRepository _catalogRepository;
-        private readonly ILogger<BggGameCatalogImportService> _logger;
-
-        public BggGameCatalogImportService(
-            HttpClient httpClient,
-            IGameSearchCatalogRepository catalogRepository,
-            ILogger<BggGameCatalogImportService> logger)
+        public CatalogDumpInspection Inspect(Stream content, CatalogImportOptions options, CancellationToken cancellationToken = default)
         {
-            _httpClient = httpClient;
-            _catalogRepository = catalogRepository;
-            _logger = logger;
-        }
+            if (!content.CanSeek) throw new ArgumentException("A seekable stream is required.", nameof(content));
+            if (content.Length == 0) throw new CatalogImportException("csv_too_few_rows", 400);
+            if (content.Length > options.MaxUploadBytes) throw new CatalogImportException("file_too_large", 413);
 
-        public async Task<int> ImportAsync(
-            CancellationToken cancellationToken = default)
-        {
-            if (_httpClient.BaseAddress == null)
+            content.Position = 0;
+            var sha256 = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+            content.Position = 0;
+
+            int total = 0, valid = 0, invalid = 0;
+            bool isZip;
+            using (var csv = OpenCsv(content, options, out isZip))
             {
-                throw new InvalidOperationException(
-                    "Bgg:CatalogPageUrl não está configurado.");
-            }
-
-            _logger.LogInformation(
-                "A iniciar importação do catálogo BGG.");
-
-            using var initialResponse =
-                await _httpClient.GetAsync(
-                    string.Empty,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    cancellationToken);
-
-            initialResponse.EnsureSuccessStatusCode();
-
-            /*
-             * bg_ranks normalmente é uma página que contém
-             * o link para o dump atual.
-             *
-             * Também suportamos a possibilidade de a configuração
-             * apontar diretamente para CSV/ZIP.
-             */
-            if (IsHtml(initialResponse))
-            {
-                var html =
-                    await initialResponse.Content.ReadAsStringAsync(
-                        cancellationToken);
-
-                var pageUri =
-                    initialResponse.RequestMessage?.RequestUri
-                    ?? _httpClient.BaseAddress;
-
-                var dumpUri =
-                    FindDumpUri(
-                        html,
-                        pageUri);
-
-                if (dumpUri == null)
+                foreach (var (_, row) in ReadLines(csv, options, cancellationToken))
                 {
-                    throw new InvalidOperationException(
-                        "Não foi possível localizar o ficheiro de rankings " +
-                        "na página de data dumps do BoardGameGeek.");
+                    total++;
+                    if (total > options.MaxRows) throw new CatalogImportException("csv_too_many_rows", 400);
+                    if (row is null) invalid++; else valid++;
                 }
-
-                _logger.LogInformation(
-                    "Data dump BGG localizado: {DumpUri}",
-                    dumpUri.GetLeftPart(UriPartial.Path));
-
-                using var dumpResponse =
-                    await _httpClient.GetAsync(
-                        dumpUri,
-                        HttpCompletionOption.ResponseHeadersRead,
-                        cancellationToken);
-
-                dumpResponse.EnsureSuccessStatusCode();
-
-                return await ImportResponseAsync(
-                    dumpResponse,
-                    cancellationToken);
             }
+            content.Position = 0;
 
-            return await ImportResponseAsync(
-                initialResponse,
-                cancellationToken);
+            if (valid < options.MinValidRows) throw new CatalogImportException("csv_too_few_rows", 400);
+            if (invalid > total * options.MaxInvalidRatio) throw new CatalogImportException("csv_too_many_invalid", 400);
+            return new CatalogDumpInspection(sha256, isZip, total, valid, invalid);
         }
 
-        public async Task<int> ImportFromFileAsync(
-            string filePath,
-            CancellationToken cancellationToken = default)
+        public IEnumerable<(int Line, CatalogDumpRow? Row)> Read(Stream content, CatalogImportOptions options, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(filePath))
-            {
-                throw new ArgumentException(
-                    "O caminho do ficheiro é obrigatório.",
-                    nameof(filePath));
-            }
-
-            if (!File.Exists(filePath))
-            {
-                throw new FileNotFoundException(
-                    "O ficheiro de catálogo BGG não foi encontrado.",
-                    filePath);
-            }
-
-            var extension =
-                Path.GetExtension(filePath);
-
-            if (!extension.Equals(
-                    ".zip",
-                    StringComparison.OrdinalIgnoreCase) &&
-                !extension.Equals(
-                    ".csv",
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    "O ficheiro de catálogo BGG tem de ser .zip ou .csv.");
-            }
-
-            _logger.LogInformation(
-                "A iniciar importação local do catálogo BGG: {FilePath}",
-                filePath);
-
-            await using var stream =
-                new FileStream(
-                    filePath,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.Read,
-                    bufferSize: 64 * 1024,
-                    useAsync: true);
-
-            if (extension.Equals(
-                    ".zip",
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return await ImportZipAsync(
-                    stream,
-                    cancellationToken);
-            }
-
-            return await ImportCsvAsync(
-                stream,
-                cancellationToken);
+            content.Position = 0;
+            using var csv = OpenCsv(content, options, out _);
+            foreach (var item in ReadLines(csv, options, cancellationToken))
+                yield return item;
         }
 
-        private async Task<int> ImportResponseAsync(
-            HttpResponseMessage response,
-            CancellationToken cancellationToken)
+        /// <summary>The CSV inside the upload, uncompressed, capped at <see cref="CatalogImportOptions.MaxUncompressedBytes"/>.</summary>
+        private static Stream OpenCsv(Stream content, CatalogImportOptions options, out bool isZip)
         {
-            if (IsHtml(response))
+            Span<byte> magic = stackalloc byte[4];
+            content.Position = 0;
+            var read = content.ReadAtLeast(magic, 4, throwOnEndOfStream: false);
+            content.Position = 0;
+            isZip = read == 4 && magic[0] == (byte)'P' && magic[1] == (byte)'K' && magic[2] == 3 && magic[3] == 4;
+            if (!isZip)
             {
-                throw new InvalidOperationException(
-                    "O BGG devolveu HTML quando era esperado CSV ou ZIP.");
+                if (read >= 2 && magic[0] == (byte)'P' && magic[1] == (byte)'K') throw new CatalogImportException("zip_invalid", 400);
+                return new CappedStream(content, options.MaxUncompressedBytes, leaveOpen: true);
             }
 
-            await using var stream =
-                await response.Content.ReadAsStreamAsync(
-                    cancellationToken);
+            ZipArchive archive;
+            try { archive = new ZipArchive(content, ZipArchiveMode.Read, leaveOpen: true); }
+            catch (InvalidDataException) { throw new CatalogImportException("zip_invalid", 400); }
 
-            if (IsZip(response))
+            try
             {
-                return await ImportZipAsync(
-                    stream,
-                    cancellationToken);
-            }
-
-            return await ImportCsvAsync(
-                stream,
-                cancellationToken);
-        }
-
-        private async Task<int> ImportZipAsync(
-            Stream stream,
-            CancellationToken cancellationToken)
-        {
-            using var archive =
-                new ZipArchive(
-                    stream,
-                    ZipArchiveMode.Read,
-                    leaveOpen: false);
-
-            var csvEntry =
-                archive.Entries
-                    .Where(x =>
-                        !string.IsNullOrWhiteSpace(x.Name) &&
-                        x.Name.EndsWith(
-                            ".csv",
-                            StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(x =>
-                        x.Name.Contains(
-                            "rank",
-                            StringComparison.OrdinalIgnoreCase))
-                    .FirstOrDefault();
-
-            if (csvEntry == null)
-            {
-                throw new InvalidOperationException(
-                    "O ZIP do BoardGameGeek não contém um ficheiro CSV.");
-            }
-
-            _logger.LogInformation(
-                "CSV encontrado no dump BGG: {FileName}",
-                csvEntry.FullName);
-
-            await using var csvStream =
-                csvEntry.Open();
-
-            return await ImportCsvAsync(
-                csvStream,
-                cancellationToken);
-        }
-
-        private async Task<int> ImportCsvAsync(
-            Stream stream,
-            CancellationToken cancellationToken)
-        {
-            using var reader =
-                new StreamReader(
-                    stream,
-                    Encoding.UTF8,
-                    detectEncodingFromByteOrderMarks: true,
-                    bufferSize: 64 * 1024,
-                    leaveOpen: false);
-
-            var headerLine =
-                await reader.ReadLineAsync(
-                    cancellationToken);
-
-            if (string.IsNullOrWhiteSpace(headerLine))
-            {
-                throw new InvalidOperationException(
-                    "O CSV BGG está vazio.");
-            }
-
-            if (LooksLikeHtml(headerLine))
-            {
-                throw new InvalidOperationException(
-                    "A resposta recebida não é um CSV válido.");
-            }
-
-            var headers =
-                BuildHeaderMap(
-                    headerLine);
-
-            var idColumn =
-                GetRequiredColumn(
-                    headers,
-                    "id");
-
-            var nameColumn =
-                GetRequiredColumn(
-                    headers,
-                    "name");
-
-            var yearPublishedColumn =
-                GetRequiredColumn(
-                    headers,
-                    "yearpublished");
-
-            var rankColumn =
-                GetRequiredColumn(
-                    headers,
-                    "rank");
-
-            var averageColumn =
-                GetRequiredColumn(
-                    headers,
-                    "average");
-
-            var ratingsCountColumn =
-                GetRequiredColumn(
-                    headers,
-                    "usersrated");
-
-            var isExpansionColumn =
-                GetRequiredColumn(
-                    headers,
-                    "is_expansion");
-
-            _logger.LogInformation(
-                "CSV BGG válido. A iniciar processamento em batches.");
-
-            var batch =
-                new List<BggCatalogCsvRow>(
-                    ImportBatchSize);
-
-            var processed = 0;
-            var skipped = 0;
-
-            while (!reader.EndOfStream)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var line =
-                    await reader.ReadLineAsync(
-                        cancellationToken);
-
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    continue;
-                }
-
-                var row =
-                    ParseRow(
-                        line,
-                        idColumn,
-                        nameColumn,
-                        yearPublishedColumn,
-                        rankColumn,
-                        averageColumn,
-                        ratingsCountColumn,
-                        isExpansionColumn);
-
-                if (row == null)
-                {
-                    skipped++;
-                    continue;
-                }
-
-                batch.Add(row);
-
-                if (batch.Count < ImportBatchSize)
-                {
-                    continue;
-                }
-
-                processed +=
-                    await ImportBatchAsync(
-                        batch,
-                        cancellationToken);
-
-                batch.Clear();
-
-                _logger.LogInformation(
-                    "{Processed} jogos BGG processados.",
-                    processed);
-            }
-
-            if (batch.Count > 0)
-            {
-                processed +=
-                    await ImportBatchAsync(
-                        batch,
-                        cancellationToken);
-            }
-
-            _logger.LogInformation(
-                "Importação do catálogo BGG concluída. " +
-                "{Processed} jogos processados; {Skipped} linhas ignoradas.",
-                processed,
-                skipped);
-
-            /*
-             * O GameSearchToken é um índice derivado do GameSearchCatalog.
-             *
-             * Reconstruímos apenas uma vez, depois de todos os batches do dump
-             * terem sido importados com sucesso. Fazer isto dentro de cada batch
-             * aumentaria drasticamente o trabalho e o tempo de importação.
-             *
-             * O repositório executa a reconstrução diretamente no SQL Server,
-             * em bloco, sem criar centenas de milhares de entidades EF.
-             */
-            _logger.LogInformation(
-                "A reconstruir índice auxiliar de pesquisa do catálogo BGG.");
-
-            var rebuiltTokens =
-                await _catalogRepository.RebuildSearchTokensAsync(
-                    cancellationToken);
-
-            _logger.LogInformation(
-                "Índice auxiliar de pesquisa reconstruído. " +
-                "{TokenCount} tokens criados.",
-                rebuiltTokens);
-
-            return processed;
-        }
-
-        private async Task<int> ImportBatchAsync(
-            IReadOnlyCollection<BggCatalogCsvRow> rows,
-            CancellationToken cancellationToken)
-        {
-            if (rows.Count == 0)
-            {
-                return 0;
-            }
-
-            /*
-             * Proteção contra IDs duplicados no próprio dump.
-             *
-             * A importação massiva já não consulta os registos existentes
-             * através do Entity Framework. O repositório trata o INSERT/UPDATE
-             * em bloco através de BulkUpsertAsync.
-             */
-            var uniqueRows =
-                rows
-                    .Where(x => x.BggId > 0)
-                    .GroupBy(x => x.BggId)
-                    .Select(x => x.First())
+                if (archive.Entries.Count > options.MaxZipEntries) throw new CatalogImportException("zip_too_many_entries", 400);
+                var files = archive.Entries
+                    .Where(e => !string.IsNullOrEmpty(e.Name)) // directories
+                    .Where(e => !e.FullName.StartsWith("__MACOSX/", StringComparison.Ordinal) && !e.Name.StartsWith("._", StringComparison.Ordinal))
                     .ToList();
-
-            if (uniqueRows.Count == 0)
+                if (files.Any(e => e.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                                   || e.Name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
+                                   || e.Name.EndsWith(".7z", StringComparison.OrdinalIgnoreCase)))
+                    throw new CatalogImportException("zip_nested", 400);
+                var csvs = files.Where(e => e.Name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (csvs.Count == 0) throw new CatalogImportException("zip_no_csv", 400);
+                if (csvs.Count > 1) throw new CatalogImportException("zip_multiple_csv", 400);
+                var entry = csvs[0];
+                if (entry.IsEncrypted) throw new CatalogImportException("zip_encrypted", 400);
+                if (entry.Length > options.MaxUncompressedBytes) throw new CatalogImportException("zip_too_large_uncompressed", 400);
+                if (entry.Length > Math.Max(entry.CompressedLength, 1) * (long)options.MaxCompressionRatio)
+                    throw new CatalogImportException("zip_ratio", 400);
+                Stream inner;
+                try { inner = entry.Open(); }
+                catch (InvalidDataException) { throw new CatalogImportException("zip_invalid", 400); }
+                // The declared sizes can lie: the cap is enforced again on the bytes actually inflated.
+                return new CappedStream(inner, options.MaxUncompressedBytes, leaveOpen: false, owner: archive);
+            }
+            catch
             {
-                return 0;
+                archive.Dispose();
+                throw;
+            }
+        }
+
+        private static IEnumerable<(int Line, CatalogDumpRow? Row)> ReadLines(Stream csv, CatalogImportOptions options, CancellationToken cancellationToken)
+        {
+            using var reader = new StreamReader(csv, StrictUtf8, detectEncodingFromByteOrderMarks: false, bufferSize: 64 * 1024, leaveOpen: true);
+            var lines = new BoundedLineReader(reader, options.MaxLineChars);
+
+            var header = lines.Next();
+            if (header is not null && header.Length > 0 && header[0] == '\uFEFF') header = header[1..];
+            if (string.IsNullOrWhiteSpace(header) || LooksLikeHtml(header) || header.Contains('\0'))
+                throw new CatalogImportException("csv_header", 400);
+
+            int idColumn, nameColumn, yearPublishedColumn, rankColumn, averageColumn, ratingsCountColumn, isExpansionColumn;
+            try
+            {
+                var headers = BuildHeaderMap(header);
+                idColumn = GetRequiredColumn(headers, "id");
+                nameColumn = GetRequiredColumn(headers, "name");
+                yearPublishedColumn = GetRequiredColumn(headers, "yearpublished");
+                rankColumn = GetRequiredColumn(headers, "rank");
+                averageColumn = GetRequiredColumn(headers, "average");
+                ratingsCountColumn = GetRequiredColumn(headers, "usersrated");
+                isExpansionColumn = GetRequiredColumn(headers, "is_expansion");
+            }
+            catch (InvalidOperationException)
+            {
+                throw new CatalogImportException("csv_header", 400);
             }
 
-            var catalogGames =
-                new List<GameSearchCatalog>(
-                    uniqueRows.Count);
-
-            foreach (var row in uniqueRows)
+            var number = 0;
+            while (lines.Next() is { } line)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                var normalizedName =
-                    NormalizeSearchText(
-                        row.Name);
-
-                if (string.IsNullOrWhiteSpace(normalizedName))
-                {
-                    continue;
-                }
-
-                /*
-                 * Estes objetos funcionam apenas como dados de entrada
-                 * para o bulk upsert.
-                 *
-                 * Não são adicionados ao DbContext e não ficam tracked.
-                 * O repositório utiliza apenas os campos básicos do dump
-                 * para atualizar/inserir GameSearchCatalog diretamente
-                 * no SQL Server.
-                 */
-                catalogGames.Add(
-                    new GameSearchCatalog(
-                        bggId: row.BggId,
-                        name: row.Name,
-                        normalizedName: normalizedName,
-                        yearPublished: row.YearPublished,
-                        thumbnailUrl: null,
-                        isExpansion: row.IsExpansion,
-                        minPlayers: null,
-                        maxPlayers: null,
-                        isCooperative: false,
-                        supportsCampaign: false,
-                        averageRating: row.AverageRating,
-                        ratingsCount: row.RatingsCount,
-                        bggRank: row.BggRank));
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                number++;
+                var parsed = ParseRow(line, idColumn, nameColumn, yearPublishedColumn, rankColumn, averageColumn, ratingsCountColumn, isExpansionColumn);
+                yield return (number, ToDumpRow(parsed));
             }
+        }
 
-            if (catalogGames.Count == 0)
+        private static CatalogDumpRow? ToDumpRow(BggCatalogCsvRow? row)
+        {
+            if (row is null || row.Name.Length > MaximumNameLength || row.Name.Contains('\0')) return null;
+            var normalized = NormalizeSearchText(row.Name);
+            if (normalized.Length == 0 || normalized.Length > MaximumNameLength) return null;
+            // Ratings outside the BGG scale are not data the catalogue can show.
+            var average = row.AverageRating is >= 0 and <= 10 ? row.AverageRating : null;
+            return new CatalogDumpRow(row.BggId, row.Name, normalized, row.YearPublished, row.IsExpansion, average, row.RatingsCount, row.BggRank);
+        }
+
+        /// <summary>Lines of at most <c>max</c> characters (LF or CRLF); a longer one is refused before it is buffered.</summary>
+        private sealed class BoundedLineReader(StreamReader reader, int max)
+        {
+            private readonly StringBuilder _line = new();
+            private readonly char[] _buffer = new char[16 * 1024];
+            private int _length, _position;
+
+            public string? Next()
             {
-                return 0;
+                _line.Clear();
+                while (true)
+                {
+                    if (_position == _length)
+                    {
+                        try { _length = reader.Read(_buffer, 0, _buffer.Length); }
+                        catch (DecoderFallbackException) { throw new CatalogImportException("csv_encoding", 400); }
+                        _position = 0;
+                        if (_length == 0) return _line.Length > 0 ? _line.ToString() : null;
+                    }
+                    var start = _position;
+                    var end = Array.IndexOf(_buffer, '\n', _position, _length - _position);
+                    var stop = end < 0 ? _length : end;
+                    if (_line.Length + (stop - start) > max + 1) throw new CatalogImportException("csv_line_too_long", 400);
+                    _line.Append(_buffer, start, stop - start);
+                    _position = end < 0 ? _length : end + 1;
+                    if (end >= 0)
+                    {
+                        if (_line.Length > 0 && _line[^1] == '\r') _line.Length--;
+                        if (_line.Length > max) throw new CatalogImportException("csv_line_too_long", 400);
+                        return _line.ToString();
+                    }
+                }
+            }
+        }
+
+        /// <summary>Read-only view that fails once more than <c>max</c> bytes came through (ZIP bombs, huge CSV).</summary>
+        private sealed class CappedStream(Stream inner, long max, bool leaveOpen, IDisposable? owner = null) : Stream
+        {
+            private long _read;
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => _read; set => throw new NotSupportedException(); }
+            public override int Read(byte[] buffer, int offset, int count) => Count(ReadInner(buffer, offset, count));
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            private int ReadInner(byte[] buffer, int offset, int count)
+            {
+                try { return inner.Read(buffer, offset, count); }
+                catch (InvalidDataException) { throw new CatalogImportException("zip_invalid", 400); }
             }
 
-            return await _catalogRepository.BulkUpsertAsync(
-                catalogGames,
-                cancellationToken);
+            private int Count(int n)
+            {
+                _read += n;
+                if (_read > max) throw new CatalogImportException(owner is null ? "file_too_large" : "zip_too_large_uncompressed", owner is null ? 413 : 400);
+                return n;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    if (!leaveOpen) inner.Dispose();
+                    owner?.Dispose();
+                }
+                base.Dispose(disposing);
+            }
         }
 
         private static BggCatalogCsvRow? ParseRow(
@@ -768,211 +524,6 @@ namespace MeepleBoard.Services.ExternalServices.Implementations
             return values;
         }
 
-        private static Uri? FindDumpUri(
-            string html,
-            Uri pageUri)
-        {
-            if (string.IsNullOrWhiteSpace(html))
-            {
-                return null;
-            }
-
-            var candidates =
-                new List<string>();
-
-            /*
-             * 1) Links normais em href="...".
-             */
-            var hrefMatches =
-                Regex.Matches(
-                    html,
-                    @"href\s*=\s*[""'](?<url>[^""']+)[""']",
-                    RegexOptions.IgnoreCase |
-                    RegexOptions.CultureInvariant);
-
-            candidates.AddRange(
-                hrefMatches
-                    .Cast<System.Text.RegularExpressions.Match>()
-                    .Select(x =>
-                        WebUtility.HtmlDecode(
-                            x.Groups["url"].Value)));
-
-            /*
-             * 2) URLs absolutas que possam estar embebidas
-             * em JSON/JavaScript em vez de href.
-             */
-            var absoluteUrlMatches =
-                Regex.Matches(
-                    html,
-                    @"https:\/\/[^""'\s<>\\]+",
-                    RegexOptions.IgnoreCase |
-                    RegexOptions.CultureInvariant);
-
-            candidates.AddRange(
-                absoluteUrlMatches
-                    .Cast<System.Text.RegularExpressions.Match>()
-                    .Select(x =>
-                        WebUtility.HtmlDecode(
-                            x.Value)));
-
-            foreach (var candidate in candidates
-                .Where(x => !string.IsNullOrWhiteSpace(x))
-                .Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (!IsDumpLink(candidate))
-                {
-                    continue;
-                }
-
-                if (!Uri.TryCreate(
-                        pageUri,
-                        candidate,
-                        out var uri))
-                {
-                    continue;
-                }
-
-                /*
-                 * O link vem da página oficial do BGG, mas o
-                 * ficheiro pode ser servido por infraestrutura
-                 * externa/CDN. Exigimos pelo menos HTTPS.
-                 */
-                if (!IsBggUri(uri))
-                {
-                    continue;
-                }
-
-                return uri;
-            }
-
-            return null;
-        }
-
-        private static bool IsDumpLink(
-            string url)
-        {
-            if (string.IsNullOrWhiteSpace(url))
-            {
-                return false;
-            }
-
-            var decoded =
-                WebUtility.HtmlDecode(url);
-
-            /*
-             * Nome histórico mais comum do dump.
-             */
-            if (decoded.Contains(
-                    "boardgames_ranks",
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            /*
-             * Alternativa genérica para ficheiros CSV/ZIP
-             * associados a rank/ranks.
-             */
-            var looksLikeFile =
-                decoded.Contains(
-                    ".csv",
-                    StringComparison.OrdinalIgnoreCase) ||
-                decoded.Contains(
-                    ".zip",
-                    StringComparison.OrdinalIgnoreCase);
-
-            var looksLikeRankDump =
-                decoded.Contains(
-                    "rank",
-                    StringComparison.OrdinalIgnoreCase) ||
-                decoded.Contains(
-                    "ranks",
-                    StringComparison.OrdinalIgnoreCase);
-
-            return looksLikeFile &&
-                   looksLikeRankDump;
-        }
-
-        private static bool IsBggUri(
-            Uri uri)
-        {
-            /*
-             * O dump pode ser entregue através de CDN externo.
-             * Como o URL é descoberto na página oficial do BGG,
-             * aqui exigimos apenas HTTPS.
-             */
-            return uri.Scheme.Equals(
-                Uri.UriSchemeHttps,
-                StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static bool IsHtml(
-            HttpResponseMessage response)
-        {
-            var mediaType =
-                response.Content.Headers.ContentType?.MediaType;
-
-            return
-                mediaType?.Equals(
-                    "text/html",
-                    StringComparison.OrdinalIgnoreCase)
-                == true ||
-                mediaType?.Equals(
-                    "application/xhtml+xml",
-                    StringComparison.OrdinalIgnoreCase)
-                == true;
-        }
-
-        private static bool IsZip(
-            HttpResponseMessage response)
-        {
-            var mediaType =
-                response.Content.Headers.ContentType?.MediaType;
-
-            if (mediaType?.Contains(
-                    "zip",
-                    StringComparison.OrdinalIgnoreCase)
-                == true)
-            {
-                return true;
-            }
-
-            var fileName =
-                response.Content.Headers.ContentDisposition?.FileNameStar
-                ?? response.Content.Headers.ContentDisposition?.FileName;
-
-            if (fileName?.Trim('"')
-                    .EndsWith(
-                        ".zip",
-                        StringComparison.OrdinalIgnoreCase)
-                == true)
-            {
-                return true;
-            }
-
-            return response.RequestMessage?.RequestUri
-                ?.AbsolutePath
-                .EndsWith(
-                    ".zip",
-                    StringComparison.OrdinalIgnoreCase)
-                == true;
-        }
-
-        private static bool LooksLikeHtml(
-            string value)
-        {
-            var text =
-                value.TrimStart();
-
-            return
-                text.StartsWith(
-                    "<!DOCTYPE html",
-                    StringComparison.OrdinalIgnoreCase) ||
-                text.StartsWith(
-                    "<html",
-                    StringComparison.OrdinalIgnoreCase);
-        }
-
         private static string NormalizeHeader(
             string value)
         {
@@ -991,7 +542,7 @@ namespace MeepleBoard.Services.ExternalServices.Implementations
                 .ToLowerInvariant();
         }
 
-        private static string NormalizeSearchText(
+        public static string NormalizeSearchText(
             string value)
         {
             if (string.IsNullOrWhiteSpace(value))
@@ -1042,6 +593,21 @@ namespace MeepleBoard.Services.ExternalServices.Implementations
                 .Trim()
                 .Normalize(
                     NormalizationForm.FormC);
+        }
+
+        private static bool LooksLikeHtml(
+            string value)
+        {
+            var text =
+                value.TrimStart();
+
+            return
+                text.StartsWith(
+                    "<!DOCTYPE html",
+                    StringComparison.OrdinalIgnoreCase) ||
+                text.StartsWith(
+                    "<html",
+                    StringComparison.OrdinalIgnoreCase);
         }
     }
 }

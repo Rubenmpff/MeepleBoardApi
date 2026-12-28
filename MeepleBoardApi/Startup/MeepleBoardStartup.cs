@@ -1,6 +1,7 @@
 using Hangfire;
 using MeepleBoard.CrossCutting.Availability;
 using MeepleBoard.CrossCutting.IoC;
+using MeepleBoard.Services.Catalog;
 using MeepleBoard.Services.Job;
 using Microsoft.Data.SqlClient;
 
@@ -38,6 +39,10 @@ namespace MeepleBoardApi.Startup
                         RegisterRecurringJobs(services.GetRequiredService<IRecurringJobManager>());
                         await UserSeeder.SeedRolesAsync(services);
                         if (seedTestUsers) await UserSeeder.SeedTestUsersAsync(services, configuration);
+                        // Catalogue imports left active by a stopped instance continue from their checkpoint,
+                        // whether or not anyone has the admin screen open.
+                        await using (var scope = services.CreateAsyncScope())
+                            await scope.ServiceProvider.GetRequiredService<ICatalogImportService>().RecoverAsync(ct);
                     }
                     finally
                     {

@@ -1,125 +1,44 @@
 ﻿using Hangfire;
-using MeepleBoard.Services.ExternalServices.Interfaces;
-using Microsoft.Extensions.Configuration;
+using MeepleBoard.Services.Catalog;
 using Microsoft.Extensions.Logging;
-using System.Diagnostics;
+using Microsoft.Extensions.Options;
 
 namespace MeepleBoard.Services.Job
 {
     /// <summary>
-    /// Job responsável por importar e atualizar
-    /// o catálogo completo de pesquisa do BoardGameGeek.
-    ///
-    /// Trabalha exclusivamente sobre GameSearchCatalog
-    /// e nunca cria entidades Game reais.
+    /// Background part of the admin catalogue import (queue <c>bgg-catalog</c>, one worker shared with the token rebuild).
+    /// It only stages and builds: publication is always an explicit admin action. Hangfire retries are off because the
+    /// service retries transient errors itself and resumes from its checkpoint after an interruption.
     /// </summary>
     [Queue("bgg-catalog")]
     public class BggGameCatalogImportJob
     {
-        private readonly IBggGameCatalogImportService
-            _catalogImportService;
+        private readonly ICatalogImportService _service;
+        private readonly IBackgroundJobClient _jobs;
+        private readonly CatalogImportOptions _options;
+        private readonly ILogger<BggGameCatalogImportJob> _logger;
 
-        private readonly IConfiguration
-            _configuration;
-
-        private readonly ILogger<BggGameCatalogImportJob>
-            _logger;
-
-        public BggGameCatalogImportJob(
-            IBggGameCatalogImportService catalogImportService,
-            IConfiguration configuration,
-            ILogger<BggGameCatalogImportJob> logger)
+        public BggGameCatalogImportJob(ICatalogImportService service, IBackgroundJobClient jobs, IOptions<CatalogImportOptions> options, ILogger<BggGameCatalogImportJob> logger)
         {
-            _catalogImportService = catalogImportService;
-            _configuration = configuration;
+            _service = service;
+            _jobs = jobs;
+            _options = options.Value;
             _logger = logger;
         }
 
-        /*
-         * A importação é idempotente, mas deixamos o retry automático
-         * desativado para que uma falha pesada ou de infraestrutura não
-         * provoque imediatamente uma nova importação sem diagnóstico.
-         *
-         * Uma política de retry controlada poderá ser adicionada mais
-         * tarde quando o catálogo estiver alojado em infraestrutura
-         * definitiva.
-         */
         [AutomaticRetry(Attempts = 0)]
-
-        /*
-         * Segunda linha de proteção contra concorrência.
-         *
-         * Mesmo existindo apenas um worker na queue bgg-catalog,
-         * este lock distribuído protege também o cenário em que existam
-         * várias instâncias da API/Hangfire ligadas ao mesmo storage.
-         */
-        [DisableConcurrentExecution(timeoutInSeconds: 60 * 60)]
-        public async Task ExecuteAsync(
-            CancellationToken cancellationToken = default)
+        public async Task RunAsync(Guid runId, CancellationToken cancellationToken)
         {
-            var stopwatch = Stopwatch.StartNew();
-
-            try
+            var pass = await _service.ProcessAsync(runId, cancellationToken);
+            if (pass == CatalogImportPass.HeldElsewhere)
             {
-                var localFilePath =
-                    _configuration["Bgg:CatalogLocalFilePath"];
-
-                int processed;
-
-                if (!string.IsNullOrWhiteSpace(localFilePath))
-                {
-                    _logger.LogInformation(
-                        "A iniciar importação local do catálogo BGG " +
-                        "a partir de {FileName}.",
-                        Path.GetFileName(localFilePath));
-
-                    processed =
-                        await _catalogImportService.ImportFromFileAsync(
-                            localFilePath,
-                            cancellationToken);
-                }
-                else
-                {
-                    _logger.LogInformation(
-                        "A iniciar importação do catálogo completo BGG " +
-                        "a partir da fonte configurada.");
-
-                    processed =
-                        await _catalogImportService.ImportAsync(
-                            cancellationToken);
-                }
-
-                stopwatch.Stop();
-
-                _logger.LogInformation(
-                    "Importação do catálogo BGG concluída. " +
-                    "{Processed} jogos processados em {ElapsedMilliseconds} ms.",
-                    processed,
-                    stopwatch.ElapsedMilliseconds);
-            }
-            catch (OperationCanceledException)
-            {
-                stopwatch.Stop();
-
-                _logger.LogWarning(
-                    "Importação do catálogo BGG cancelada após " +
-                    "{ElapsedMilliseconds} ms.",
-                    stopwatch.ElapsedMilliseconds);
-
-                throw;
-            }
-            catch (Exception ex)
-            {
-                stopwatch.Stop();
-
-                _logger.LogError(
-                    ex,
-                    "Erro durante importação do catálogo BGG após " +
-                    "{ElapsedMilliseconds} ms.",
-                    stopwatch.ElapsedMilliseconds);
-
-                throw;
+                // Another worker reported recently. Look again once its heartbeat could be stale: if it stopped, this takes over.
+                _logger.LogInformation("Importação do catálogo {RunId} em curso noutro worker; nova verificação agendada.", runId);
+                _jobs.Schedule<BggGameCatalogImportJob>(job => job.RunAsync(runId, CancellationToken.None), TimeSpan.FromSeconds(_options.StaleAfterSeconds + 10));
             }
         }
+
+        [AutomaticRetry(Attempts = 2)]
+        public Task PurgeAsync(Guid runId, CancellationToken cancellationToken) => _service.PurgeAsync(runId, cancellationToken);
     }
 }

@@ -10,18 +10,19 @@ namespace MeepleBoard.Services.Job
     /// a partir dos dados já existentes em GameSearchCatalog.
     ///
     /// Não importa novamente o dump BGG e não cria entidades Game.
+    /// A troca é atómica: a pesquisa vê sempre o índice anterior completo até ao commit.
     /// </summary>
     [Queue("bgg-rebuild")]
     public class BggSearchTokenRebuildJob
     {
-        private readonly IGameSearchCatalogRepository
+        private readonly ICatalogImportRepository
             _catalogRepository;
 
         private readonly ILogger<BggSearchTokenRebuildJob>
             _logger;
 
         public BggSearchTokenRebuildJob(
-            IGameSearchCatalogRepository catalogRepository,
+            ICatalogImportRepository catalogRepository,
             ILogger<BggSearchTokenRebuildJob> logger)
         {
             _catalogRepository = catalogRepository;
@@ -41,7 +42,7 @@ namespace MeepleBoard.Services.Job
                     "A iniciar reconstrução de GameSearchToken.");
 
                 var tokenCount =
-                    await _catalogRepository.RebuildSearchTokensAsync(
+                    await _catalogRepository.RebuildTokensAtomicallyAsync(
                         cancellationToken);
 
                 stopwatch.Stop();

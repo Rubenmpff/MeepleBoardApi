@@ -1,47 +1,24 @@
-﻿namespace MeepleBoard.Services.ExternalServices.Interfaces
+﻿using MeepleBoard.Domain.Interfaces;
+using MeepleBoard.Services.Catalog;
+
+namespace MeepleBoard.Services.ExternalServices.Interfaces
 {
+    /// <summary>What inspection learnt about an uploaded dump.</summary>
+    public sealed record CatalogDumpInspection(string Sha256, bool IsZip, int TotalLines, int ValidRows, int InvalidRows);
+
     /// <summary>
-    /// Serviço responsável por importar e sincronizar
-    /// o catálogo leve de jogos a partir do ficheiro
-    /// oficial de rankings do BoardGameGeek.
-    ///
-    /// Esta operação atualiza apenas GameSearchCatalog.
-    /// Não cria entidades Game reais na aplicação.
+    /// Reads the official BGG ranks dump (CSV, or a ZIP holding one CSV) that an administrator uploads.
+    /// It never writes to the catalogue: staging and publication belong to <see cref="ICatalogImportService"/>.
     /// </summary>
     public interface IBggGameCatalogImportService
     {
         /// <summary>
-        /// Importa ou atualiza o catálogo a partir
-        /// da fonte oficial configurada do BGG.
+        /// Validates the whole file (container, size, encoding, header, line length, row counts) and computes its SHA-256.
+        /// Throws <c>CatalogImportException</c> with a stable code when the file is refused.
         /// </summary>
-        /// <param name="cancellationToken">
-        /// Token opcional de cancelamento.
-        /// </param>
-        /// <returns>
-        /// Número de registos processados.
-        /// </returns>
-        Task<int> ImportAsync(
-            CancellationToken cancellationToken = default);
+        CatalogDumpInspection Inspect(Stream content, CatalogImportOptions options, CancellationToken cancellationToken = default);
 
-        /// <summary>
-        /// Importa ou atualiza o catálogo a partir
-        /// de um ficheiro CSV ou ZIP local.
-        ///
-        /// Útil para bootstrap inicial e para importações
-        /// manuais enquanto o download automático do BGG
-        /// não estiver disponível.
-        /// </summary>
-        /// <param name="filePath">
-        /// Caminho completo para o ficheiro CSV ou ZIP.
-        /// </param>
-        /// <param name="cancellationToken">
-        /// Token opcional de cancelamento.
-        /// </param>
-        /// <returns>
-        /// Número de registos processados.
-        /// </returns>
-        Task<int> ImportFromFileAsync(
-            string filePath,
-            CancellationToken cancellationToken = default);
+        /// <summary>Data lines of an inspected file in order (1-based, blank lines skipped); null rows are invalid lines.</summary>
+        IEnumerable<(int Line, CatalogDumpRow? Row)> Read(Stream content, CatalogImportOptions options, CancellationToken cancellationToken = default);
     }
 }

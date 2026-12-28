@@ -68,31 +68,6 @@ namespace MeepleBoard.Domain.Interfaces
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Insere ou atualiza em bloco os registos do catálogo de pesquisa.
-        ///
-        /// Este método é destinado à importação massiva do catálogo BGG
-        /// e deve ser implementado pela infraestrutura utilizando uma
-        /// estratégia eficiente para SQL Server.
-        /// </summary>
-        Task<int> BulkUpsertAsync(
-            IReadOnlyCollection<GameSearchCatalog> games,
-            CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Reconstrói em bloco o índice auxiliar de tokens usado pelo
-        /// autocomplete para pesquisas por início de palavra.
-        ///
-        /// A implementação deve ser set-based/bulk e não deve inserir
-        /// tokens individualmente através do Entity Framework.
-        ///
-        /// O índice é reconstruível a partir de GameSearchCatalog e,
-        /// por isso, pode ser apagado e recriado sem afetar dados de
-        /// domínio ou dados pertencentes aos utilizadores.
-        /// </summary>
-        Task<int> RebuildSearchTokensAsync(
-            CancellationToken cancellationToken = default);
-
-        /// <summary>
         /// Remove as entidades atualmente acompanhadas pelo Entity Framework.
         ///
         /// Utilizado após batches grandes de importação para impedir
