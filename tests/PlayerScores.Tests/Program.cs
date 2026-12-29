@@ -227,6 +227,17 @@ await Check("expansions are stored with the match in the same save and read back
     var read = await f.Service.GetByIdAsync(f.Match.Id, f.UserId);
     Assert(read!.Expansions.Count == 2 && read.Expansions.All(e => e.Id == a.Id || e.Id == b.Id));
 });
+await Check("expansions chosen by BGG id are resolved (imported) before the match is written, and stored with the local ones", async () => {
+    var f = new Fixture(); var local = f.Expansion("Expansão local");
+    var fromBgg = new Game("Expansão do BGG", "", null); fromBgg.SetBggId(926); fromBgg.SetBaseGame(f.Game);
+    f.ListedByBgg[926] = fromBgg;
+    var response = await f.Service.CreateAsync(f.Make(expansions: new() { local.Id }, expansionBggIds: new() { 926 }), f.UserId);
+    Assert(f.Order.IndexOf("resolve") >= 0 && f.Order.IndexOf("resolve") < f.Order.IndexOf("add")); // resolved before the match is added
+    Assert(f.Saved == 1 && f.Stored[f.Match!.Id].Count == 2 && response.Expansions.Count == 2); // both stored in the same save
+    var refused = new Fixture();
+    try { await refused.Service.CreateAsync(refused.Make(expansionBggIds: new() { 555 }), refused.UserId); throw new Exception("Expected refusal"); }
+    catch (ArgumentException) { Assert(refused.Match == null && refused.Saved == 0); } // an unlisted BGG id stores nothing
+});
 await Check("an expansion of another game, a repeat or an unknown game is refused and nothing is stored", async () => {
     var other = new Game("Outro jogo", "", null);
     foreach (var make in new Func<Fixture, List<Guid>>[] { f => new() { f.Expansion("De outro jogo", other).Id }, f => { var e = f.Expansion("Repetida"); return new() { e.Id, e.Id }; }, _ => new() { Guid.NewGuid() } }) {
@@ -388,10 +399,28 @@ class Fixture {
         var users = Proxy<IUserRepository>((m, a) => m.Name == "GetByIdAsync" ? Task.FromResult<User?>(null) : throw new Exception(m.Name));
         var mapper = new MapperConfiguration(c => c.AddProfile<MappingEntityToDto>()).CreateMapper();
         Service = new(matches, players, Unused<IGameSessionRepository>(), Unused<IGameSessionPlayerRepository>(), users, games,
-            journals, Unused<IBGGService>(), Unused<IGameService>(), Unused<INotificationService>(), mapper, AllFriends.Create(), NoBlocks.Create());
+            journals, Unused<IBGGService>(),
+            // Expansions: no BGG list in these tests (an expansion of another game stays refused); anything else is unexpected.
+            Proxy<IGameService>((m, a) => m.Name switch {
+                "IsListedExpansionAsync" => Task.FromResult(false),
+                // By BGG id: the stand-in "imports" the listed expansion now, before anything of the match is written.
+                "ResolveMatchExpansionsAsync" => Resolve((IReadOnlyCollection<Guid>?)a![1], (IReadOnlyCollection<int>?)a[2]),
+                _ => throw new Exception($"Unexpected call: {m.Name}") }),
+            Unused<INotificationService>(), mapper, AllFriends.Create(), NoBlocks.Create());
     }
     Task AddEntry(MatchJournalEntry entry) { Entries.Add(entry); Match!.JournalEntries.Add(entry); return Task.CompletedTask; }
-    Task AddMatch(Match match) { Match = match; return Task.CompletedTask; }
+    Task AddMatch(Match match) { Match = match; Order.Add("add"); return Task.CompletedTask; }
+    public List<string> Order = new();
+    public Dictionary<int, Game> ListedByBgg = new();
+    Task<List<Guid>> Resolve(IReadOnlyCollection<Guid>? ids, IReadOnlyCollection<int>? bggIds) {
+        Order.Add("resolve");
+        var result = (ids ?? []).ToList();
+        foreach (var bggId in bggIds ?? []) {
+            if (!ListedByBgg.TryGetValue(bggId, out var game)) throw new ArgumentException("A expansão indicada não é deste jogo.");
+            Known.Add(game); result.Add(game.Id);
+        }
+        return Task.FromResult(result);
+    }
     Task<int> Save() { Saved++; foreach (var (id, ids) in Staged) Stored[id] = ids.ToList(); Staged.Clear(); return Task.FromResult(1); }
     public Dictionary<Guid, List<Guid>> Staged = new(), Stored = new();
     public List<Game> Known = new();
@@ -404,7 +433,8 @@ class Fixture {
     /// <summary>An expansion of the fixture game (or of another game), known to the game repository.</summary>
     public Game Expansion(string name, Game? of = null) { var e = new Game(name, "", null); e.SetBaseGame(of ?? Game); Known.Add(e); return e; }
     /// <summary>A valid solo request (or with a second player and a winner), changed only where the test says.</summary>
-    public CreateMatchDto Make(double? rating = 7.5, bool? deferred = null, string? method = null, List<Guid>? expansions = null, Guid? other = null, string? notes = null) => new() {
+    public CreateMatchDto Make(double? rating = 7.5, bool? deferred = null, string? method = null, List<Guid>? expansions = null, Guid? other = null, string? notes = null, List<int>? expansionBggIds = null) => new() {
+        ExpansionBggIds = expansionBggIds,
         GameId = Game.Id, GameName = Game.Name, PersonalRating = rating, RatingDeferred = deferred, MatchDate = DateTime.UtcNow.AddMinutes(-1),
         PlayerIds = other.HasValue ? new() { UserId, other.Value } : new() { UserId }, IsSoloGame = !other.HasValue,
         WinnerId = other.HasValue ? UserId : null, DurationMethod = method, ExpansionIds = expansions, Notes = notes

@@ -1,5 +1,5 @@
-// BGG catalogue: upload inspection (security limits) and the BGG search fallback (cache, shared lookups, rate limit,
-// cancellation, filters and totals). No database, no network: BGG and the repositories are stand-ins.
+// BGG catalogue: upload inspection (security limits), live BGG search (cache, shared lookups, rate limit, cancellation,
+// merging with the catalogue and local games, filters, orders and totals) and the expansions of a match. No database, no network: BGG and the repositories are stand-ins.
 using AutoMapper;
 using Hangfire;
 using MeepleBoard.Domain.Entities;
@@ -119,144 +119,238 @@ var pool = new List<GameSuggestionDto>
 
 // The requests below come from a signed-in person, as in the app; one check switches to a visitor.
 var signedIn = new FixedHttpContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", Guid.NewGuid().ToString())], "Bearer")) } };
-(BggSearchFallback Fallback, FakeBgg Bgg) NewFallback(BggSearchFallbackOptions? options = null, FakeBgg? fake = null)
+(BggSearchFallback Fallback, FakeBgg Bgg, BggRequestBudget Budget) NewFallback(BggSearchFallbackOptions? options = null, FakeBgg? fake = null)
 {
     fake ??= new FakeBgg(pool);
     var services = new ServiceCollection().AddSingleton<IBGGService>(fake).BuildServiceProvider();
-    return (new BggSearchFallback(services.GetRequiredService<IServiceScopeFactory>(), signedIn, new MemoryCache(new MemoryCacheOptions()),
-        Options.Create(options ?? new BggSearchFallbackOptions()), NullLogger<BggSearchFallback>.Instance), fake);
+    var budget = new BggRequestBudget(services.GetRequiredService<IServiceScopeFactory>(), Options.Create(options ?? new BggSearchFallbackOptions()), NullLogger<BggRequestBudget>.Instance);
+    return (new BggSearchFallback(signedIn, budget, NullLogger<BggSearchFallback>.Instance), fake, budget);
 }
 
 await Check("short queries never reach BGG; a query is looked up once and then served from cache", async () => {
-    var (fallback, fake) = NewFallback();
-    Assert(!(await fallback.GetAsync("ca", "ca", default)).Available && fake.Calls == 0, "two letters: no BGG");
+    var (fallback, fake, _) = NewFallback();
+    Assert((await fallback.GetAsync("ca", "ca", default)).Reach == BggReach.Off && fake.Calls == 0, "two letters: no BGG");
     var first = await fallback.GetAsync("catan", "Catan", default);
     var second = await fallback.GetAsync("catan", "catan ", default);
-    Assert(first.Available && first.Pool.Count == pool.Count && ReferenceEquals(first, second) && fake.Calls == 1, $"one lookup, cached (calls {fake.Calls})");
+    Assert(first.Reach == BggReach.Ok && first.Pool.Count == pool.Count && ReferenceEquals(first, second) && fake.Calls == 1, $"one lookup, cached (calls {fake.Calls})");
+    Assert(first.Pool.All(g => g.ImageUrl is null && g.AverageRating is null && g.MinPlayers is null), "the listing has only what /search gives");
 });
 await Check("concurrent requests for the same query share one BGG lookup", async () => {
-    var (fallback, fake) = NewFallback(fake: new FakeBgg(pool) { Delay = TimeSpan.FromMilliseconds(300) });
+    var (fallback, fake, _) = NewFallback(fake: new FakeBgg(pool) { Delay = TimeSpan.FromMilliseconds(300) });
     var results = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => fallback.GetAsync("catan", "catan", default)));
-    Assert(results.All(r => r.Available && r.Pool.Count == pool.Count) && fake.Calls == 1, $"20 requests, {fake.Calls} lookup(s)");
+    Assert(results.All(r => r.Reach == BggReach.Ok && r.Pool.Count == pool.Count) && fake.Calls == 1, $"20 requests, {fake.Calls} lookup(s)");
 });
 await Check("a cancelled search stops waiting, but the shared lookup finishes for the others and is cached", async () => {
-    var (fallback, fake) = NewFallback(fake: new FakeBgg(pool) { Delay = TimeSpan.FromMilliseconds(400) });
+    var (fallback, fake, _) = NewFallback(fake: new FakeBgg(pool) { Delay = TimeSpan.FromMilliseconds(400) });
     using var typingOn = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
     var cancelled = false;
     var stillWaiting = fallback.GetAsync("catan", "catan", default);
     try { await fallback.GetAsync("catan", "catan", typingOn.Token); } catch (OperationCanceledException) { cancelled = true; }
     var other = await stillWaiting;
-    Assert(cancelled && other.Available && fake.Calls == 1 && fake.Cancellations == 0, "older request cancelled; lookup not wasted");
-    Assert((await fallback.GetAsync("catan", "catan", default)).Available && fake.Calls == 1, "then cached");
+    Assert(cancelled && other.Reach == BggReach.Ok && fake.Calls == 1 && fake.Cancellations == 0, "older request cancelled; lookup not wasted");
+    Assert((await fallback.GetAsync("catan", "catan", default)).Reach == BggReach.Ok && fake.Calls == 1, "then cached");
 });
-await Check("new lookups are limited per minute; beyond the limit the search answers without BGG", async () => {
-    var (fallback, fake) = NewFallback(new BggSearchFallbackOptions { MaxLookupsPerMinute = 3 });
+await Check("new BGG requests are limited per minute for the whole API; beyond the limit the answer says BGG was not reached", async () => {
+    var (fallback, fake, _) = NewFallback(new BggSearchFallbackOptions { MaxLookupsPerMinute = 3 });
     var results = new List<BggFallbackResult>();
     foreach (var q in new[] { "aaa", "bbb", "ccc", "ddd", "eee" }) results.Add(await fallback.GetAsync(q, q, default));
-    Assert(fake.Calls == 3 && results.Count(r => r.Available) == 3 && results.Skip(3).All(r => !r.Available), $"3 lookups then refused (calls {fake.Calls})");
+    Assert(fake.Calls == 3 && results.Count(r => r.Reach == BggReach.Ok) == 3 && results.Skip(3).All(r => r.Reach == BggReach.Unavailable), $"3 lookups then refused (calls {fake.Calls})");
 });
-await Check("a BGG failure or timeout pauses the fallback instead of retrying on every search; it is never cached as «no games»", async () => {
-    var (fallback, fake) = NewFallback(new BggSearchFallbackOptions { FailureCooldownSeconds = 60 }, new FakeBgg(pool) { Fail = true });
-    Assert(!(await fallback.GetAsync("catan", "catan", default)).Available, "failure is unavailable, not empty");
-    Assert(!(await fallback.GetAsync("azul", "azul", default)).Available && fake.Calls == 1, "cooldown: no second call");
-    var (slow, slowFake) = NewFallback(new BggSearchFallbackOptions { LookupTimeoutSeconds = 1 }, new FakeBgg(pool) { Delay = TimeSpan.FromSeconds(10) });
+await Check("a BGG failure or timeout pauses BGG requests instead of retrying on every search; it is never cached as «no games»", async () => {
+    var (fallback, fake, _) = NewFallback(new BggSearchFallbackOptions { FailureCooldownSeconds = 60 }, new FakeBgg(pool) { Fail = true });
+    Assert((await fallback.GetAsync("catan", "catan", default)).Reach == BggReach.Unavailable, "failure is unavailable, not empty");
+    Assert((await fallback.GetAsync("azul", "azul", default)).Reach == BggReach.Unavailable && fake.Calls == 1, "cooldown: no second call");
+    var (slow, slowFake, _) = NewFallback(new BggSearchFallbackOptions { LookupTimeoutSeconds = 1 }, new FakeBgg(pool) { Delay = TimeSpan.FromSeconds(10) });
     var sw = Stopwatch.StartNew();
-    Assert(!(await slow.GetAsync("catan", "catan", default)).Available && sw.Elapsed < TimeSpan.FromSeconds(5) && slowFake.Cancellations == 1, "own timeout");
+    Assert((await slow.GetAsync("catan", "catan", default)).Reach == BggReach.Unavailable && sw.Elapsed < TimeSpan.FromSeconds(5) && slowFake.Cancellations == 1, "own timeout");
 });
 await Check("an empty BGG answer is cached briefly (a known «no games»)", async () => {
-    var (fallback, fake) = NewFallback(fake: new FakeBgg([]));
+    var (fallback, fake, _) = NewFallback(fake: new FakeBgg([]));
     var empty = await fallback.GetAsync("zzzz", "zzzz", default);
-    Assert(empty.Available && empty.Pool.Count == 0 && (await fallback.GetAsync("zzzz", "zzzz", default)).Available && fake.Calls == 1, "empty cached");
+    Assert(empty.Reach == BggReach.Ok && empty.Pool.Count == 0 && (await fallback.GetAsync("zzzz", "zzzz", default)).Reach == BggReach.Ok && fake.Calls == 1, "empty cached");
+});
+await Check("no artificial limit: every game /search finds is kept, up to a memory guard that says it truncated", async () => {
+    var many = Enumerable.Range(1, 120).Select(i => Suggestion(10_000 + i, $"Catan Variant {i:D3}", 2, 4, 6.0, i, i % 3 == 0, 2000 + i % 20)).ToList();
+    var (fallback, _, _) = NewFallback(fake: new FakeBgg(many));
+    Assert((await fallback.GetAsync("catan", "catan", default)) is { Pool.Count: 120, Truncated: false }, "120 kept (the old limit was 40)");
+    var (guarded, _, _) = NewFallback(new BggSearchFallbackOptions { MaxSearchItems = 50 }, new FakeBgg(many));
+    Assert((await guarded.GetAsync("catan", "catan", default)) is { Pool.Count: 50, Truncated: true }, "guard: said, not hidden");
 });
 
-// ---------------------------------------------------------------------- the search service with the fallback
+// ---------------------------------------------------------------------- reading BGG's XML (no network: a canned handler)
 
-(GameService Service, Stub Catalog, Stub Games, FakeBgg Bgg) NewSearch(int catalogTextMatches, BggSearchFallbackOptions? options = null, FakeBgg? fake = null, List<Game>? local = null)
+BGGService RealBgg(Func<string, string> answer, List<string>? urls = null) =>
+    new(new HttpClient(new CannedHandler(answer, urls)) { BaseAddress = new Uri("https://bgg.invalid/xmlapi2/") }, NullLogger<BGGService>.Instance, new MemoryCache(new MemoryCacheOptions()));
+
+await Check("BGG /search XML: one entry per game, an expansion if either listing says so, the matched name, no text misses", async () => {
+    var xml = """
+        <items total="5">
+          <item type="boardgame" id="13"><name type="primary" value="Catan"/><yearpublished value="1995"/></item>
+          <item type="boardgame" id="926"><name type="primary" value="Catan: Seafarers"/><yearpublished value="1997"/></item>
+          <item type="boardgameexpansion" id="926"><name type="primary" value="Catan: Seafarers"/><yearpublished value="1997"/></item>
+          <item type="boardgame" id="5"><name type="alternate" value="Catán: Los Colonos"/></item>
+          <item type="boardgame" id="7"><name type="primary" value="Acquire"/><yearpublished value="0"/></item>
+        </items>
+        """;
+    var urls = new List<string>();
+    var listing = await RealBgg(_ => xml, urls).SearchListingAsync("catan", 100);
+    Assert(urls.Single().Contains("search?query=catan&type=boardgame,boardgameexpansion"), urls.Single());
+    Assert(listing.Games.Count == 3 && !listing.Truncated, $"3 games ({listing.Games.Count})");
+    Assert(listing.Games.Single(g => g.BggId == 926).IsExpansion && !listing.Games.Single(g => g.BggId == 13).IsExpansion, "type");
+    Assert(listing.Games.Single(g => g.BggId == 5).Name == "Catán: Los Colonos" && listing.Games.Single(g => g.BggId == 5).YearPublished is null, "alternate name, no year");
+    Assert(listing.Games[0].BggId == 13, "exact title first");
+    Assert((await RealBgg(_ => xml).SearchListingAsync("catan", 2)) is { Games.Count: 2, Truncated: true }, "guard");
+});
+await Check("BGG /thing links: a base game's expansions, not the inbound links; a BGG error is an error, not «none»", async () => {
+    var xml = """
+        <items>
+          <item type="boardgame" id="13"><name type="primary" value="Catan"/>
+            <link type="boardgameexpansion" id="926" value="Catan: Seafarers"/>
+            <link type="boardgameexpansion" id="325" value="Catan: Cities &amp; Knights"/>
+            <link type="boardgameexpansion" id="926" value="Catan: Seafarers"/>
+            <link type="boardgameexpansion" id="1" value="Some base" inbound="true"/>
+            <link type="boardgamemechanic" id="2" value="Trading"/>
+          </item>
+        </items>
+        """;
+    var expansions = await RealBgg(_ => xml).GetExpansionLinksAsync(13);
+    Assert(expansions.Select(e => e.BggId).SequenceEqual([926, 325]) && expansions[1].Name == "Catan: Cities & Knights" && expansions.All(e => e.IsExpansion), string.Join(",", expansions.Select(e => e.BggId)));
+    var failed = false;
+    try { await RealBgg(_ => "<html>maintenance</html>").GetExpansionLinksAsync(13); } catch (HttpRequestException) { failed = true; }
+    Assert(failed, "not XML: throws");
+});
+await Check("BGG /thing details: 20 games per request, only the ones asked for", async () => {
+    var urls = new List<string>();
+    var bgg = RealBgg(url => "<items>" + string.Concat(url.Split("id=")[1].Split('&')[0].Split(',').Select(id =>
+        $"""<item type="boardgame" id="{id}"><name type="primary" value="Game {id}"/><yearpublished value="2001"/><thumbnail>https://cf.geekdo-images.com/{id}.jpg</thumbnail><minplayers value="2"/><maxplayers value="4"/></item>""")) + "</items>", urls);
+    var details = await bgg.GetSuggestionDetailsAsync(Enumerable.Range(1, 45).ToList());
+    Assert(urls.Count == 3 && urls.All(u => u.Contains("thing?id=") && u.Contains("stats=1")) && details.Count == 45, $"{urls.Count} requests, {details.Count} games");
+});
+
+// ---------------------------------------------------------------------- the search service: catalogue, local games and BGG
+
+(GameService Service, Stub Catalog, Stub Games, FakeBgg Bgg) NewSearch(List<GameSuggestionDto>? catalogGames = null, BggSearchFallbackOptions? options = null,
+    FakeBgg? fake = null, List<Game>? local = null, List<Game>? byBggId = null)
 {
-    var (fallback, bggFake) = NewFallback(options, fake);
+    var (fallback, bggFake, budget) = NewFallback(options, fake);
+    var inCatalog = catalogGames ?? [];
     var catalog = Stub.For<IGameSearchCatalogService>(out var catalogStub);
-    catalogStub.On("CountAsync", a => Task.FromResult(a[1] is null && a[2] is null && a[3] is null ? catalogTextMatches : 0));
-    catalogStub.On("SearchAsync", _ => Task.FromResult(new List<GameSuggestionDto>()));
+    // The catalogue stand-in knows its games by title only and ignores player/rating filters (they are SQL's job).
+    catalogStub.On("CountAsync", a => Task.FromResult(inCatalog.Count(g => a[1] is null || g.IsExpansion == (bool)a[1]!)));
+    catalogStub.On("SearchAsync", a => Task.FromResult(inCatalog.Where(g => a[3] is null || g.IsExpansion == (bool)a[3]!).Skip((int)a[1]!).Take((int)a[2]!).Select(g => g.Copy()).ToList()));
+    catalogStub.On("GetMatchingBggIdsAsync", _ => Task.FromResult(inCatalog.Select(g => g.BggId).ToHashSet()));
     var games = Stub.For<IGameRepository>(out var gamesStub);
     foreach (var name in new[] { "SearchByNameAsync", "SearchBaseGamesByNameAsync", "SearchExpansionsByNameAsync" })
         gamesStub.On(name, _ => Task.FromResult(local ?? []));
+    gamesStub.On("GetByBggIdsAsync", a => Task.FromResult<IReadOnlyList<Game>>((byBggId ?? []).Where(g => ((IReadOnlyCollection<int>)a[0]!).Contains(g.BGGId ?? 0)).ToList()));
     var service = new GameService(games, bggFake, catalog, Stub.For<IBackgroundJobClient>(out _), new MemoryCache(new MemoryCacheOptions()),
-        Stub.For<IMapper>(out _), NullLogger<GameService>.Instance, fallback);
+        Stub.For<IMapper>(out _), NullLogger<GameService>.Instance, fallback, new BggGameDetails(signedIn, budget), new BggExpansionLinks(signedIn, budget));
     return (service, catalogStub, gamesStub, bggFake);
 }
 
-await Check("when the catalogue knows the game, BGG is never asked", async () => {
-    var (service, _, _, fake) = NewSearch(catalogTextMatches: 5);
-    Assert((await service.SearchSuggestionsAsync("catan", 0, 10, null, 4, 9.5)).Count == 0 && await service.CountSuggestionsAsync("catan", null, 4, 9.5) == 0, "filters exclude all: an honest zero");
-    Assert(fake.Calls == 0, "no BGG call while the catalogue has the title");
-});
-await Check("fallback results honour type, player and rating filters, and the total matches the pages", async () => {
-    var (service, _, _, fake) = NewSearch(catalogTextMatches: 0);
-    foreach (var (isExpansion, players, rating) in new (bool?, int?, double?)[] { (null, null, null), (false, null, null), (true, null, null), (null, 4, null), (null, 5, null), (null, null, 7.0), (false, 4, 6.3), (true, 2, null) })
+async Task<(List<GameSuggestionDto> All, SuggestionCount Count)> AllPages(GameService service, string query, int size, bool? isExpansion = null, int? players = null, double? rating = null, string sort = "relevance")
+{
+    var all = new List<GameSuggestionDto>();
+    for (var offset = 0; ; offset += size)
     {
-        var total = await service.CountSuggestionsAsync("catan", isExpansion, players, rating);
-        var all = new List<GameSuggestionDto>();
-        for (var offset = 0; ; offset += 3)
-        {
-            var page = await service.SearchSuggestionsAsync("catan", offset, 3, isExpansion, players, rating);
-            all.AddRange(page);
-            if (page.Count < 3) break;
-        }
-        Assert(all.Count == total, $"filters {isExpansion}/{players}/{rating}: pages {all.Count} ≠ total {total}");
-        Assert(all.Select(x => x.BggId).Distinct().Count() == all.Count, "no duplicates across pages");
-        Assert(all.All(x => isExpansion is null || x.IsExpansion == isExpansion), "type filter applied");
-        Assert(all.All(x => players is null || (x.MinPlayers <= players && (players == 5 ? x.MaxPlayers >= 5 : x.MaxPlayers >= players))), "player filter applied");
-        Assert(all.All(x => rating is null || x.AverageRating >= rating), "rating filter applied");
-        Assert(players is null || all.All(x => x.MinPlayers is not null), "unknown player counts never pass a player filter");
+        var page = await service.SearchSuggestionsAsync(query, offset, size, isExpansion, players, rating, sort);
+        all.AddRange(page);
+        if (page.Count < size) break;
     }
-    Assert(fake.Calls == 1, $"every page, filter and total came from one BGG lookup (calls {fake.Calls})");
+    return (all, await service.CountSuggestionsWithMetaAsync(query, isExpansion, players, rating, sort));
+}
+
+await Check("a published catalogue never hides BGG: its matches come first, then the BGG games it lacks, without repeats", async () => {
+    var catalogGames = pool.Take(3).Select(g => g.Copy()).ToList();
+    var (service, _, _, fake) = NewSearch(catalogGames);
+    var (all, count) = await AllPages(service, "catan", 3);
+    Assert(all.Take(3).Select(g => g.BggId).SequenceEqual(catalogGames.Select(g => g.BggId)), "catalogue first, in its order");
+    Assert(all.Count == pool.Count && count.Total == pool.Count && all.Select(g => g.BggId).Distinct().Count() == all.Count, $"all {pool.Count} once (pages {all.Count}, total {count.Total})");
+    Assert(count.Meta.External == BggReach.Ok && fake.Calls == 1, "one BGG search");
 });
-await Check("fallback results follow the chosen order", async () => {
-    var (service, _, _, _) = NewSearch(catalogTextMatches: 0);
-    var byName = await service.SearchSuggestionsAsync("catan", 0, 50, sort: "name_asc");
-    Assert(byName.Select(x => x.Name).SequenceEqual(byName.Select(x => x.Name).Order(StringComparer.Ordinal)), "name order");
-    var byRating = await service.SearchSuggestionsAsync("catan", 0, 50, sort: "bgg_rating");
-    Assert(byRating.Select(x => x.AverageRating ?? 0).SequenceEqual(byRating.Select(x => x.AverageRating ?? 0).OrderDescending()), "rating order");
-    var relevance = await service.SearchSuggestionsAsync("catan", 0, 50);
-    Assert(relevance[0].BggId == 13, "exact title first");
+await Check("a local game the catalogue lacks is offered (as the local game), and never repeated by BGG", async () => {
+    var mine = new Game("Catan Junior", "", "https://example.invalid/400.png");
+    mine.SetBggId(400);
+    var (service, _, _, _) = NewSearch([pool[0].Copy()], local: [mine]);
+    var (all, count) = await AllPages(service, "catan", 4);
+    Assert(all.Count(g => g.BggId == 400) == 1 && all.Single(g => g.BggId == 400).Id == mine.Id.ToString(), "local game once, with its id");
+    Assert(count.Total == all.Count, "total = pages");
 });
-await Check("nothing is imported or detailed again: a game is imported only when the user picks it", async () => {
-    var (service, _, games, fake) = NewSearch(catalogTextMatches: 0);
-    await service.SearchSuggestionsAsync("catan", 0, 10);
+await Check("without filters BGG's search cannot answer, type filters and every order apply to the whole merged list", async () => {
+    var (service, _, _, fake) = NewSearch();
+    foreach (var isExpansion in new bool?[] { null, true, false })
+    {
+        var (all, count) = await AllPages(service, "catan", 3, isExpansion);
+        Assert(all.Count == count.Total && all.All(g => isExpansion is null || g.IsExpansion == isExpansion), $"type {isExpansion}");
+        Assert(count.Meta is { ExcludedByFilters: 0, WithoutSortData: 0 }, "nothing left out");
+    }
+    var byName = (await AllPages(service, "catan", 50, sort: "name_asc")).All;
+    Assert(byName.Select(g => g.Name).SequenceEqual(byName.Select(g => g.Name).Order(StringComparer.Ordinal)), "name order");
+    var byYear = (await AllPages(service, "catan", 50, sort: "year_desc")).All;
+    Assert(byYear.Select(g => g.YearPublished ?? 0).SequenceEqual(byYear.Select(g => g.YearPublished ?? 0).OrderDescending()), "year order");
+    Assert((await service.SearchSuggestionsAsync("catan", 0, 10))[0].BggId == 13, "exact title first");
+    Assert(fake.Calls == 1, $"one BGG search for every filter and order (calls {fake.Calls})");
+});
+await Check("player and rating filters are never guessed: BGG games are left out and counted, local games are filtered", async () => {
+    var mine = new Game("Catan Family", "", null);
+    mine.SetBggId(77);
+    var (service, _, _, _) = NewSearch(local: [mine]);
+    var (all, count) = await AllPages(service, "catan", 3, players: 4);
+    Assert(all.All(g => !string.IsNullOrEmpty(g.Id)), "only games whose players are known");
+    Assert(count.Meta.ExcludedByFilters == pool.Count && count.Total == all.Count, $"{pool.Count} BGG games left out and said (meta {count.Meta})");
+    var rating = await AllPages(service, "catan", 3, rating: 7.0);
+    Assert(rating.Count.Meta.ExcludedByFilters == pool.Count && rating.All.Count == rating.Count.Total, "rating filter: same");
+});
+await Check("an order BGG's search cannot rank by puts those games last, in text order, and says how many", async () => {
+    var catalogGames = new List<GameSuggestionDto> { pool[1].Copy(), pool[2].Copy() };
+    var (service, _, _, _) = NewSearch(catalogGames);
+    var (all, count) = await AllPages(service, "catan", 4, sort: "bgg_rating");
+    Assert(all.Take(2).Select(g => g.BggId).SequenceEqual(catalogGames.Select(g => g.BggId)), "catalogue's order first");
+    Assert(count.Meta.WithoutSortData == pool.Count - 2 && all.Count == count.Total, $"the rest last and counted (meta {count.Meta})");
+});
+await Check("covers, players and ratings are fetched only for the page shown, once per game; order and totals never change", async () => {
+    var (service, _, _, fake) = NewSearch();
+    var first = await service.SearchSuggestionsAsync("catan", 0, 3);
+    Assert(fake.DetailCalls == 1 && fake.DetailIds.Count == 3 && first.All(g => g.ImageUrl is not null), $"one /thing for the 3 games shown ({fake.DetailIds.Count})");
+    Assert(first.Select(g => g.Name).SequenceEqual(first.Select(g => pool.First(p => p.BggId == g.BggId).Name)), "names as listed");
+    await service.SearchSuggestionsAsync("catan", 0, 3);
+    Assert(fake.DetailCalls == 1, "the same page again: cached");
+    await service.SearchSuggestionsAsync("catan", 3, 3);
+    Assert(fake.DetailCalls == 2 && fake.DetailIds.Count == 6, "next page: only its games");
     await service.CountSuggestionsAsync("catan");
-    Assert(!games.Calls.Any(c => c.StartsWith("Add") || c.StartsWith("Update") || c.StartsWith("Commit") || c.StartsWith("Save")), "no writes: " + string.Join(",", games.Calls.Distinct()));
-    Assert(fake.Calls == 1 && fake.OtherCalls == 0, "only the search lookup; no /thing per game, no import");
+    Assert(fake.DetailCalls == 2, "the total needs no details");
 });
-await Check("a game that already exists locally is shown as the local game", async () => {
-    var mine = new Game("Catan", "", "https://example.invalid/catan.png");
-    mine.SetBggId(13);
-    var (service, _, _, _) = NewSearch(catalogTextMatches: 0, local: [mine]);
-    var result = await service.SearchSuggestionsAsync("catan", 0, 10);
-    Assert(result.Single(x => x.BggId == 13).Id == mine.Id.ToString(), "local id used");
+await Check("when BGG is unavailable the catalogue and local games still answer, and the meta says BGG was not reached", async () => {
+    var (service, _, _, _) = NewSearch([pool[0].Copy()], fake: new FakeBgg(pool) { Fail = true });
+    var (all, count) = await AllPages(service, "catan", 3);
+    Assert(all.Count == 1 && count.Total == 1 && count.Meta.External == BggReach.Unavailable, $"catalogue only, said ({count.Meta.External})");
 });
-await Check("when BGG is unavailable the search answers empty, quickly and without errors", async () => {
-    var (service, _, _, _) = NewSearch(catalogTextMatches: 0, fake: new FakeBgg(pool) { Fail = true });
-    Assert((await service.SearchSuggestionsAsync("catan", 0, 10)).Count == 0 && await service.CountSuggestionsAsync("catan") == 0, "empty and consistent");
-});
-await Check("a visitor (not signed in) never triggers a BGG search; background work neither", async () => {
-    var (service, _, _, fake) = NewSearch(catalogTextMatches: 0);
+await Check("a visitor (not signed in) never triggers a BGG request; background work neither", async () => {
+    var (service, _, _, fake) = NewSearch();
     var user = signedIn.HttpContext;
     try
     {
         signedIn.HttpContext = new DefaultHttpContext();
-        Assert((await service.SearchSuggestionsAsync("catan", 0, 10)).Count == 0 && await service.CountSuggestionsAsync("catan") == 0, "visitor: catalogue only");
+        Assert((await service.SearchSuggestionsAsync("catan", 0, 10)).Count == 0 && (await service.CountSuggestionsWithMetaAsync("catan")).Meta.External == BggReach.Off, "visitor: catalogue only");
         signedIn.HttpContext = null;
         Assert((await service.SearchSuggestionsAsync("catan", 0, 10)).Count == 0, "no request: catalogue only");
-        Assert(fake.Calls == 0, "BGG never asked");
+        Assert(fake.Calls == 0 && fake.DetailCalls == 0, "BGG never asked");
     }
     finally { signedIn.HttpContext = user; }
 });
-await Check("the fallback can be switched off by configuration", async () => {
-    var (service, _, _, fake) = NewSearch(catalogTextMatches: 0, options: new BggSearchFallbackOptions { Enabled = false });
+await Check("live BGG requests can be switched off by configuration", async () => {
+    var (service, _, _, fake) = NewSearch(options: new BggSearchFallbackOptions { Enabled = false });
     Assert((await service.SearchSuggestionsAsync("catan", 0, 10)).Count == 0 && fake.Calls == 0, "off");
 });
+await Check("nothing is imported while searching: a game is imported only when the user picks it", async () => {
+    var (service, _, games, fake) = NewSearch();
+    await service.SearchSuggestionsAsync("catan", 0, 10);
+    await service.CountSuggestionsAsync("catan");
+    Assert(!games.Calls.Any(c => c.StartsWith("Add") || c.StartsWith("Update") || c.StartsWith("Commit") || c.StartsWith("Save")), "no writes: " + string.Join(",", games.Calls.Distinct()));
+    Assert(fake.OtherCalls == 0, "no import");
+});
 await Check("performance: 200 searches of a cached query, with filters and totals, stay in memory", async () => {
-    var (service, _, _, fake) = NewSearch(catalogTextMatches: 0);
+    var (service, _, _, fake) = NewSearch();
     await service.SearchSuggestionsAsync("catan", 0, 10);
     var sw = Stopwatch.StartNew();
     await Task.WhenAll(Enumerable.Range(0, 200).Select(i => i % 2 == 0
@@ -264,6 +358,73 @@ await Check("performance: 200 searches of a cached query, with filters and total
         : (Task)service.CountSuggestionsAsync("catan", null, 4)));
     Console.WriteLine($"     200 pedidos em cache: {sw.Elapsed.TotalMilliseconds:F0} ms");
     Assert(fake.Calls == 1 && sw.Elapsed < TimeSpan.FromSeconds(2), "served from cache");
+});
+
+// ---------------------------------------------------------------------- expansions of a match (EXP01)
+
+Game BaseGame(int bggId) { var g = new Game("Catan", "", null); g.SetBggId(bggId); return g; }
+Game Expansion(string name, int bggId, Game? of = null, int? ofBggId = null)
+{
+    var g = new Game(name, "", null); g.SetBggId(bggId);
+    if (of is not null) g.SetBaseGame(of);
+    if (ofBggId is not null) g.SetBaseGameBggId(ofBggId);
+    return g;
+}
+var links = new List<GameSuggestionDto> { new() { BggId = 926, Name = "Catan: Seafarers", IsExpansion = true }, new() { BggId = 325, Name = "Catan: Cities & Knights", IsExpansion = true }, new() { BggId = 401, Name = "Catan: 5-6 Player Extension", IsExpansion = true } };
+(GameService Service, FakeBgg Bgg) NewExpansions(Game baseGame, List<Game> localExpansions, List<Game>? byBggId = null, FakeBgg? fake = null)
+{
+    var (service, _, games, bgg) = NewSearch(fake: fake ?? new FakeBgg(pool) { Links = links }, byBggId: byBggId);
+    games.On("GetByIdAsync", a => Task.FromResult<Game?>((Guid)a[0]! == baseGame.Id ? baseGame : null));
+    games.On("GetExpansionsForBaseGameAsync", _ => Task.FromResult(localExpansions.Where(e => e.BaseGameId == baseGame.Id).ToList()));
+    games.On("GetExpansionsWithBaseGameBggIdAsync", _ => Task.FromResult(localExpansions.Where(e => e.BaseGameBggId == baseGame.BGGId).ToList()));
+    return (service, bgg);
+}
+
+await Check("match expansions: the local ones plus the ones BGG links that are not imported yet, once each, in name order", async () => {
+    var catan = BaseGame(13);
+    var seafarers = Expansion("Catan: Seafarers", 926, of: catan);
+    var (service, bgg) = NewExpansions(catan, [seafarers]);
+    var options = await service.GetMatchExpansionOptionsAsync(catan.Id);
+    Assert(options.External == BggReach.Ok && options.Expansions.Count == 3, $"3 options ({options.Expansions.Count})");
+    Assert(options.Expansions.Single(e => e.BggId == 926).Id == seafarers.Id.ToString(), "the local one with its id");
+    Assert(options.Expansions.Where(e => e.BggId != 926).All(e => e.Id is null && e.IsExpansion), "the others by BGG id only");
+    Assert(options.Expansions.Select(e => e.Name).SequenceEqual(options.Expansions.Select(e => e.Name).Order(StringComparer.CurrentCultureIgnoreCase)), "name order");
+    await service.GetMatchExpansionOptionsAsync(catan.Id);
+    Assert(bgg.LinkCalls == 1, "BGG's list is cached");
+});
+await Check("match expansions: «BGG has none» is told apart from «BGG not reached»; the local ones always come", async () => {
+    var catan = BaseGame(13);
+    var seafarers = Expansion("Catan: Seafarers", 926, ofBggId: 13);
+    var none = await NewExpansions(catan, [], fake: new FakeBgg(pool) { Links = [] }).Service.GetMatchExpansionOptionsAsync(catan.Id);
+    Assert(none.External == BggReach.Ok && none.Expansions.Count == 0, "none: known");
+    var down = await NewExpansions(catan, [seafarers], fake: new FakeBgg(pool) { Fail = true }).Service.GetMatchExpansionOptionsAsync(catan.Id);
+    Assert(down.External == BggReach.Unavailable && down.Expansions.Single().Id == seafarers.Id.ToString(), "unavailable: said, with the local one");
+});
+await Check("match expansions: an expansion imported under another base game counts when BGG lists it for this one", async () => {
+    var catan = BaseGame(13);
+    var shared = Expansion("Catan: 5-6 Player Extension", 401, ofBggId: 9999);
+    var (service, _) = NewExpansions(catan, [], byBggId: [shared]);
+    var options = await service.GetMatchExpansionOptionsAsync(catan.Id);
+    Assert(options.Expansions.Single(e => e.BggId == 401).Id == shared.Id.ToString(), "offered with its local id");
+    Assert(await service.IsListedExpansionAsync(catan, shared), "and accepted when saving");
+    Assert(MatchExpansion.Validate(catan, [shared.Id], [shared], g => g.Id == shared.Id).Single() == shared.Id, "the domain rule accepts it");
+    var refused = false;
+    try { MatchExpansion.Validate(catan, [shared.Id], [shared]); } catch (ArgumentException) { refused = true; }
+    Assert(refused, "without BGG's word it stays refused");
+});
+await Check("saving by BGG id: a local expansion is used as is; an unlisted one is refused; BGG down is a clear retry, never a wrong save", async () => {
+    var catan = BaseGame(13);
+    var seafarers = Expansion("Catan: Seafarers", 926, of: catan);
+    var (service, _) = NewExpansions(catan, [seafarers], byBggId: [seafarers]);
+    Assert((await service.ResolveMatchExpansionsAsync(catan, null, [926])).Single() == seafarers.Id, "existing expansion by BGG id");
+    async Task<string?> Refusal(GameService s, int bggId)
+    {
+        try { await s.ResolveMatchExpansionsAsync(catan, null, [bggId]); return null; }
+        catch (ArgumentException ex) { return ex.Message; }
+    }
+    Assert((await Refusal(service, 555))?.Contains("não é deste jogo") == true, "not listed by BGG");
+    var (down, _) = NewExpansions(catan, [], fake: new FakeBgg(pool) { Fail = true });
+    Assert((await Refusal(down, 325))?.Contains("Tenta de novo") == true, "BGG down: retry");
 });
 
 Console.WriteLine($"{passed} catalogue import and BGG fallback tests passed; no database or network used.");
@@ -297,16 +458,36 @@ sealed class FakeBgg(List<GameSuggestionDto> pool) : IBGGService
     public int Calls => _calls;
     public int Cancellations;
     public int OtherCalls;
+    public int DetailCalls;
+    public int LinkCalls;
+    public List<int> DetailIds { get; } = [];
+    public List<GameSuggestionDto> Links = [];
     public TimeSpan Delay = TimeSpan.Zero;
     public bool Fail;
 
-    public async Task<List<GameSuggestionDto>> SearchSuggestionPoolAsync(string query, int maxCandidates, CancellationToken cancellationToken = default)
+    public async Task<BggSearchListing> SearchListingAsync(string query, int maxItems, CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _calls);
         try { if (Delay > TimeSpan.Zero) await Task.Delay(Delay, cancellationToken); }
         catch (OperationCanceledException) { Interlocked.Increment(ref Cancellations); throw; }
         if (Fail) throw new HttpRequestException("BGG down");
-        return pool.Take(maxCandidates).ToList();
+        var listed = pool.Select(g => new GameSuggestionDto { BggId = g.BggId, Name = g.Name, YearPublished = g.YearPublished, IsExpansion = g.IsExpansion }).ToList();
+        return new BggSearchListing(listed.Take(maxItems).ToList(), listed.Count > maxItems);
+    }
+
+    public Task<List<GameSuggestionDto>> GetSuggestionDetailsAsync(IReadOnlyCollection<int> bggIds, CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref DetailCalls);
+        if (Fail) throw new HttpRequestException("BGG down");
+        lock (DetailIds) DetailIds.AddRange(bggIds);
+        return Task.FromResult(pool.Where(g => bggIds.Contains(g.BggId)).Select(g => g.Copy()).ToList());
+    }
+
+    public Task<List<GameSuggestionDto>> GetExpansionLinksAsync(int baseGameBggId, CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref LinkCalls);
+        if (Fail) throw new HttpRequestException("BGG down");
+        return Task.FromResult(Links.Select(l => l.Copy()).ToList());
     }
 
     public Task<MeepleBoard.Services.DTOs.GameDto?> GetGameByNameAsync(string gameName, CancellationToken cancellationToken = default) { OtherCalls++; return Task.FromResult<MeepleBoard.Services.DTOs.GameDto?>(null); }
@@ -315,6 +496,17 @@ sealed class FakeBgg(List<GameSuggestionDto> pool) : IBGGService
     public Task<List<MeepleBoard.Services.DTOs.GameDto>> GetGamesByIdsAsync(List<string> ids, CancellationToken cancellationToken = default) { OtherCalls++; return Task.FromResult(new List<MeepleBoard.Services.DTOs.GameDto>()); }
     public Task<List<MeepleBoard.Services.DTOs.GameDto>> SearchGamesAsync(string gameName, CancellationToken cancellationToken = default) { OtherCalls++; return Task.FromResult(new List<MeepleBoard.Services.DTOs.GameDto>()); }
     public Task<List<GameSuggestionDto>> SearchGameSuggestionsAsync(string query, int offset = 0, int limit = 10, CancellationToken cancellationToken = default) { OtherCalls++; return Task.FromResult(new List<GameSuggestionDto>()); }
+}
+
+/// <summary>Answers every request with the given XML and records the URLs.</summary>
+sealed class CannedHandler(Func<string, string> answer, List<string>? urls) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var url = request.RequestUri!.PathAndQuery;
+        if (urls is not null) lock (urls) urls.Add(Uri.UnescapeDataString(url));
+        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(answer(url)) });
+    }
 }
 
 /// <summary>Interface stand-in: chosen methods answer; any other returns an empty collection or default, and every call is recorded.</summary>
