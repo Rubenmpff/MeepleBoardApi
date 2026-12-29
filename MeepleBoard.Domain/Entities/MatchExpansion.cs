@@ -22,7 +22,8 @@ namespace MeepleBoard.Domain.Entities
         public virtual Game? Expansion { get; private set; }
 
         /// <summary>The expansions requested for a match of baseGame, validated: each one an expansion of it, no repeats.</summary>
-        public static IReadOnlyList<Guid> Validate(Game baseGame, IReadOnlyCollection<Guid> requested, IReadOnlyCollection<Game> found)
+        /// <param name="alsoCompatible">Games BGG lists among the base game's expansions, though imported under another base game.</param>
+        public static IReadOnlyList<Guid> Validate(Game baseGame, IReadOnlyCollection<Guid> requested, IReadOnlyCollection<Game> found, Func<Game, bool>? alsoCompatible = null)
         {
             if (requested.Count > MaxPerMatch) throw new ArgumentException($"Uma partida pode indicar até {MaxPerMatch} expansões.");
             var ids = requested.Distinct().ToList();
@@ -31,7 +32,7 @@ namespace MeepleBoard.Domain.Entities
             foreach (var id in ids)
             {
                 var game = found.FirstOrDefault(g => g.Id == id) ?? throw new ArgumentException("Expansão não encontrada.");
-                if (!game.IsExpansionOf(baseGame)) throw new ArgumentException($"«{game.Name}» não é uma expansão de «{baseGame.Name}».");
+                if (!game.IsExpansionOf(baseGame) && (alsoCompatible == null || game.Id == baseGame.Id || !alsoCompatible(game))) throw new ArgumentException($"«{game.Name}» não é uma expansão de «{baseGame.Name}».");
             }
             return ids;
         }

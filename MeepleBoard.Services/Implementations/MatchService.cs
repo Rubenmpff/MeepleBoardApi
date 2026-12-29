@@ -380,7 +380,10 @@ namespace MeepleBoard.Services.Implementations
                 await MatchCompany.RequireOutsideSessionAsync(authenticatedUserId, playerIds, dto.CampaignId, _friendships, _campaignRepository, cancellationToken);
 
             var game = await ValidateOrFetchGameAsync(dto.GameId, dto.GameName, cancellationToken);
-            var expansionIds = await ValidateExpansionsAsync(game, dto.ExpansionIds, cancellationToken);
+            // Expansions given by BGG id are imported here, before anything of the match is written.
+            var expansionIds = await ValidateExpansionsAsync(game, dto.ExpansionBggIds is { Count: > 0 }
+                ? await _gameService.ResolveMatchExpansionsAsync(game, dto.ExpansionIds, dto.ExpansionBggIds, cancellationToken)
+                : dto.ExpansionIds, cancellationToken);
             var encounter = await ValidateEncounterAsync(dto, game, authenticatedUserId, cancellationToken);
 
             if (dto.GameSessionId is not null)
@@ -568,7 +571,11 @@ namespace MeepleBoard.Services.Implementations
         {
             if (requested == null || requested.Count == 0) return Array.Empty<Guid>();
             var found = await _gameRepository.GetByIdsAsync(requested.Distinct().ToList(), cancellationToken);
-            return MatchExpansion.Validate(game, requested, found);
+            // An expansion of several base games is imported under one of them: BGG's list of this game's expansions counts too.
+            var listed = new HashSet<Guid>();
+            foreach (var candidate in found.Where(g => g.Id != game.Id && !g.IsExpansionOf(game)))
+                if (await _gameService.IsListedExpansionAsync(game, candidate, cancellationToken)) listed.Add(candidate.Id);
+            return MatchExpansion.Validate(game, requested, found, g => listed.Contains(g.Id));
         }
 
         private async Task<IEnumerable<MatchDto>> WithExpansionsAsync(IReadOnlyCollection<MatchDto> dtos, CancellationToken cancellationToken)
@@ -582,12 +589,14 @@ namespace MeepleBoard.Services.Implementations
         }
 
         /// <summary>Corrects the expansions of a match later. Same permission as editing the match: its creator.</summary>
-        public async Task UpdateExpansionsAsync(Guid matchId, Guid userId, IReadOnlyCollection<Guid> expansionIds, CancellationToken cancellationToken = default)
+        public async Task UpdateExpansionsAsync(Guid matchId, Guid userId, IReadOnlyCollection<Guid> expansionIds, CancellationToken cancellationToken = default, IReadOnlyCollection<int>? expansionBggIds = null)
         {
             var match = await _matchRepository.GetByIdAsync(matchId, cancellationToken) ?? throw new KeyNotFoundException("Partida não encontrada.");
             RequireCreator(match, userId);
             var game = await _gameRepository.GetByIdAsync(match.GameId, cancellationToken) ?? throw new KeyNotFoundException("Jogo não encontrado.");
-            var ids = await ValidateExpansionsAsync(game, expansionIds, cancellationToken);
+            var ids = await ValidateExpansionsAsync(game, expansionBggIds is { Count: > 0 }
+                ? await _gameService.ResolveMatchExpansionsAsync(game, expansionIds, expansionBggIds, cancellationToken)
+                : expansionIds, cancellationToken);
             await _matchRepository.SetExpansionsAsync(matchId, ids, cancellationToken);
             await _matchRepository.SaveChangesAsync(cancellationToken);
         }
@@ -616,6 +625,13 @@ namespace MeepleBoard.Services.Implementations
             var match = await _matchRepository.GetByIdAsync(matchDto.Id, cancellationToken);
             if (match == null) throw new KeyNotFoundException("Partida não encontrada.");
             RequireCreator(match, userId);
+            // Expansions given by BGG id are imported first: an import saves, and nothing of the match has changed yet.
+            List<Guid>? resolvedExpansions = null;
+            if (matchDto.ExpansionBggIds is { Count: > 0 })
+            {
+                var target = await _gameRepository.GetByIdAsync(matchDto.GameId, cancellationToken) ?? throw new KeyNotFoundException("Jogo não encontrado.");
+                resolvedExpansions = await _gameService.ResolveMatchExpansionsAsync(target, matchDto.ExpansionIds, matchDto.ExpansionBggIds, cancellationToken);
+            }
             if (matchDto.Result != null) {
                 var outcomes = MatchOutcomeRules.Resolve(matchDto.GameMode, matchDto.Result, match.MatchPlayers.Select(p => p.UserId), matchDto.ResultPlayerIds, matchDto.SharedVictoryAllowed == true, match.GameSessionId.HasValue);
                 if (matchDto.IsSoloGame != (matchDto.GameMode == "SOLO")) throw new ArgumentException("O modo e a indicação Solo devem ser coerentes.");
@@ -634,11 +650,11 @@ namespace MeepleBoard.Services.Implementations
             match.UpdateMatchDetails(matchDto.Location, matchDto.ScoreSummary, matchDto.DurationInMinutes);
             if (matchDto.DurationMethod != null) match.SetDuration(matchDto.DurationInMinutes, ParseDurationMethod(matchDto.DurationMethod));
             // Expansions: as sent; when not sent they stay, unless the game changed and they belong to the old one.
-            if (matchDto.ExpansionIds != null || previousGameId != match.GameId)
+            if (matchDto.ExpansionIds != null || resolvedExpansions != null || previousGameId != match.GameId)
             {
                 var game = await _gameRepository.GetByIdAsync(match.GameId, cancellationToken) ?? throw new KeyNotFoundException("Jogo não encontrado.");
-                var ids = matchDto.ExpansionIds ?? (await _matchRepository.GetExpansionsAsync(new[] { match.Id }, cancellationToken)).Select(e => e.ExpansionId).ToList();
-                if (matchDto.ExpansionIds == null && ids.Count > 0)
+                var ids = resolvedExpansions ?? matchDto.ExpansionIds ?? (await _matchRepository.GetExpansionsAsync(new[] { match.Id }, cancellationToken)).Select(e => e.ExpansionId).ToList();
+                if (matchDto.ExpansionIds == null && resolvedExpansions == null && ids.Count > 0)
                     throw new ArgumentException("As expansões indicadas são de outro jogo: indica as expansões do novo jogo.");
                 await _matchRepository.SetExpansionsAsync(match.Id, await ValidateExpansionsAsync(game, ids, cancellationToken), cancellationToken);
             }

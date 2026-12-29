@@ -67,6 +67,9 @@ namespace MeepleBoard.Services.DTOs
         /// <summary>On update only: the expansions as they should be; null leaves them as they are.</summary>
         public List<Guid>? ExpansionIds { get; init; }
 
+        /// <summary>On update only: expansions not imported yet, by BGG id, added to <see cref="ExpansionIds"/>.</summary>
+        public List<int>? ExpansionBggIds { get; init; }
+
         /// <summary>The viewer chose «Avaliar depois» and has not rated yet («por avaliar»).</summary>
         public bool RatingDeferred { get; set; }
 

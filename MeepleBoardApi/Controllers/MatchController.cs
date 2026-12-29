@@ -225,7 +225,7 @@ namespace MeepleBoardApi.Controllers
             if (dto?.ExpansionIds == null) return BadRequest(new { message = "Os dados são obrigatórios." });
             try
             {
-                await _matchService.UpdateExpansionsAsync(id, User.GetUserId(), dto.ExpansionIds, cancellationToken);
+                await _matchService.UpdateExpansionsAsync(id, User.GetUserId(), dto.ExpansionIds, cancellationToken, dto.ExpansionBggIds);
                 return NoContent();
             }
             catch (UnauthorizedAccessException) { return Forbid(); }

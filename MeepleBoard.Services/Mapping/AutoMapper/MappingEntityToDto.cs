@@ -28,6 +28,7 @@ namespace MeepleBoard.Services.Mapping.AutoMapper
                 // Filled by MatchService (separate read) and, for the viewer, from their diary.
                 .ForMember(d => d.Expansions, o => o.Ignore())
                 .ForMember(d => d.ExpansionIds, o => o.Ignore())
+                .ForMember(d => d.ExpansionBggIds, o => o.Ignore())
                 .ForMember(d => d.RatingDeferred, o => o.Ignore())
                 // ── Diário de partida ────────────────────────────────────────
                 .ForMember(d => d.PersonalRating, o => o.MapFrom(s => s.PersonalRating))
