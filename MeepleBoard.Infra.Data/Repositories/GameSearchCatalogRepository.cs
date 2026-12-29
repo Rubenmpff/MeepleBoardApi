@@ -86,6 +86,19 @@ namespace MeepleBoard.Infra.Data.Repositories
             return result;
         }
 
+        public async Task<HashSet<int>> GetMatchingBggIdsAsync(
+            string normalizedQuery,
+            CancellationToken cancellationToken = default)
+        {
+            var searchTerm = normalizedQuery?.Trim() ?? "";
+            if (searchTerm.Length < 2 || searchTerm.Length > MaximumNameLength) return [];
+            var sql = CandidatesSql + "SELECT m.[BggId] AS [Value] FROM #SearchMatches AS m OPTION (RECOMPILE);";
+            var ids = await _context.Database
+                .SqlQueryRaw<int>(sql, SearchParameters(searchTerm, null, null, null).ToArray<object>())
+                .ToListAsync(cancellationToken);
+            return ids.ToHashSet();
+        }
+
         public async Task<List<GameSearchCatalog>> SearchAsync(
             string normalizedQuery,
             int offset = 0,

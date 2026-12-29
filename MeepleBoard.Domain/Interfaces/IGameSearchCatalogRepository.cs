@@ -12,6 +12,11 @@ namespace MeepleBoard.Domain.Interfaces
             IReadOnlyCollection<int> bggIds,
             CancellationToken cancellationToken = default);
 
+        /// <summary>BGG ids of every catalogue title match for the term, whatever the filters (for merging other sources without repeats).</summary>
+        Task<HashSet<int>> GetMatchingBggIdsAsync(
+            string normalizedQuery,
+            CancellationToken cancellationToken = default);
+
         Task<List<GameSearchCatalog>> SearchAsync(
             string normalizedQuery,
             int offset = 0,

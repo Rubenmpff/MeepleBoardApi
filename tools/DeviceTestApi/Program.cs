@@ -451,7 +451,11 @@ public class OfflineCatalog(MeepleBoardDbContext db, IMapper mapper) : IBGGServi
     public async Task<List<MeepleBoard.Services.DTOs.GameDto>> GetGamesByIdsAsync(List<string> ids, CancellationToken ct = default) => mapper.Map<List<MeepleBoard.Services.DTOs.GameDto>>(await db.Games.Where(g => ids.Contains(g.BGGId.ToString()!)).ToListAsync(ct));
     public async Task<List<MeepleBoard.Services.DTOs.GameDto>> SearchGamesAsync(string name, CancellationToken ct = default) => mapper.Map<List<MeepleBoard.Services.DTOs.GameDto>>(await db.Games.Where(g => g.Name.Contains(name)).ToListAsync(ct));
     public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> SearchGameSuggestionsAsync(string query, int offset = 0, int limit = 10, CancellationToken ct = default) => Task.FromResult(new List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>());
-    // Offline: BGG never answers here, so the search fallback reports «unavailable» (the catalogue alone answers).
-    public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> SearchSuggestionPoolAsync(string query, int maxCandidates, CancellationToken ct = default) =>
+    // Offline: BGG never answers here, so live lookups report «unavailable» (the catalogue and local games alone answer).
+    public Task<BggSearchListing> SearchListingAsync(string query, int maxItems, CancellationToken ct = default) =>
+        Task.FromException<BggSearchListing>(new HttpRequestException("Offline device test host: no BGG."));
+    public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> GetSuggestionDetailsAsync(IReadOnlyCollection<int> bggIds, CancellationToken ct = default) =>
+        Task.FromException<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>>(new HttpRequestException("Offline device test host: no BGG."));
+    public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> GetExpansionLinksAsync(int baseGameBggId, CancellationToken ct = default) =>
         Task.FromException<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>>(new HttpRequestException("Offline device test host: no BGG."));
 }

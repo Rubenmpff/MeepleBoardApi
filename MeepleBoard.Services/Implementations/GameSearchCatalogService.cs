@@ -201,6 +201,18 @@ namespace MeepleBoard.Services.Implementations
             }
         }
 
+        public async Task<HashSet<int>> GetMatchingBggIdsAsync(
+            string query,
+            CancellationToken cancellationToken = default)
+        {
+            var normalizedQuery = NormalizeSearchText(query ?? "");
+            var cacheKey = "matching-ids|" + normalizedQuery;
+            if (_cache.TryGetValue(cacheKey, out HashSet<int>? cached) && cached is not null) return cached;
+            var ids = await _catalogRepository.GetMatchingBggIdsAsync(normalizedQuery, cancellationToken);
+            _cache.Set(cacheKey, ids, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = SearchCacheDuration });
+            return ids;
+        }
+
         public async Task<int> CountAsync(
             string query,
             bool? isExpansion = null,

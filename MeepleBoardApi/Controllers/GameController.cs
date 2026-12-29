@@ -1,4 +1,5 @@
-﻿using AutoMapper;
+﻿using MeepleBoard.Services.Catalog;
+using AutoMapper;
 using MeepleBoard.CrossCutting.Security;
 using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Interfaces;
@@ -185,8 +186,7 @@ namespace MeepleBoardApi.Controllers
         /// <summary>
         /// Pesquisa apenas jogos base.
         ///
-        /// A pesquisa normal usa Games locais + GameSearchCatalog.
-        /// Não chama o BGG em tempo real.
+        /// Catálogo, jogos locais e (com sessão iniciada) resultados do BGG em tempo real, sem repetições.
         /// </summary>
         [HttpGet("base-search")]
         [ProducesResponseType(typeof(List<GameSuggestionDto>), 200)]
@@ -207,17 +207,9 @@ namespace MeepleBoardApi.Controllers
 
             try
             {
-                var suggestions =
-                    await _gameService.SearchBaseGameSuggestionsAsync(
-                        query,
-                        offset,
-                        limit,
-                        playerCount,
-                        minBggRating,
-                        sort,
-                        cancellationToken);
-
-                return Ok(suggestions);
+                var page = await _gameService.SearchSuggestionPageAsync(query, offset, limit, false, playerCount, minBggRating, sort, cancellationToken);
+                WriteSearchMeta(page.Meta);
+                return Ok(page.Items);
             }
             catch (OperationCanceledException)
                 when (cancellationToken.IsCancellationRequested)
@@ -237,7 +229,7 @@ namespace MeepleBoardApi.Controllers
         /// - Games locais;
         /// - GameSearchCatalog;
         /// - filtros e ordenação antes da paginação;
-        /// - sem chamadas ao BGG no caminho crítico.
+        /// - com sessão iniciada, também os resultados do BGG que o catálogo não tem (sem repetições).
         /// </summary>
         [HttpGet("suggestions")]
         [ProducesResponseType(typeof(List<GameSuggestionDto>), 200)]
@@ -259,16 +251,9 @@ namespace MeepleBoardApi.Controllers
 
             try
             {
-                var suggestions =
-                    await _gameService.SearchSuggestionsAsync(
-                        query,
-                        offset,
-                        limit,
-                        isExpansion,
-                        playerCount,
-                        minBggRating,
-                        sort,
-                        ct);
+                var page = await _gameService.SearchSuggestionPageAsync(query, offset, limit, isExpansion, playerCount, minBggRating, sort, ct);
+                WriteSearchMeta(page.Meta);
+                var suggestions = page.Items;
 
                 /*
                  * Para autocomplete, uma lista vazia continua a ser um resultado
@@ -307,10 +292,12 @@ namespace MeepleBoardApi.Controllers
             [FromQuery] string sort = "relevance",
             CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(query)) return Ok(new SuggestionTotalDto(0));
+            if (string.IsNullOrWhiteSpace(query)) return Ok(SuggestionTotalDto.Of(new SuggestionCount(0, SuggestionSearchMeta.None)));
             try
             {
-                return Ok(new SuggestionTotalDto(await _gameService.CountSuggestionsAsync(query!, isExpansion, playerCount, minBggRating, sort, ct)));
+                var count = await _gameService.CountSuggestionsWithMetaAsync(query!, isExpansion, playerCount, minBggRating, sort, ct);
+                WriteSearchMeta(count.Meta);
+                return Ok(SuggestionTotalDto.Of(count));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -318,13 +305,38 @@ namespace MeepleBoardApi.Controllers
             }
         }
 
-        public sealed record SuggestionTotalDto(int Total);
+        /// <summary>
+        /// The total, and what the search could not do (older apps read only <c>total</c>): <c>external</c> is
+        /// <c>ok</c>, <c>unavailable</c> (BGG not reached: there may be more games) or <c>off</c>; <c>excludedByFilters</c>
+        /// BGG games left out because BGG's search cannot tell players or rating; <c>withoutSortData</c> BGG games placed
+        /// last because it cannot tell popularity or rating; <c>truncated</c> BGG found more than one search keeps.
+        /// </summary>
+        public sealed record SuggestionTotalDto(int Total, string External, int ExcludedByFilters, int WithoutSortData, bool Truncated)
+        {
+            public static SuggestionTotalDto Of(SuggestionCount count) =>
+                new(count.Total, ExternalName(count.Meta.External), count.Meta.ExcludedByFilters, count.Meta.WithoutSortData, count.Meta.Truncated);
+        }
+
+        private static string ExternalName(BggReach reach) => reach switch
+        {
+            BggReach.Ok => "ok",
+            BggReach.Unavailable => "unavailable",
+            _ => "off",
+        };
+
+        /// <summary>The same meta on the pages, as headers (the body stays the list older apps read).</summary>
+        private void WriteSearchMeta(SuggestionSearchMeta meta)
+        {
+            Response.Headers["X-Search-External"] = ExternalName(meta.External);
+            Response.Headers["X-Search-Excluded-By-Filters"] = meta.ExcludedByFilters.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Response.Headers["X-Search-Without-Sort-Data"] = meta.WithoutSortData.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Response.Headers["X-Search-Truncated"] = meta.Truncated ? "true" : "false";
+        }
 
         /// <summary>
         /// Pesquisa apenas expansões.
         ///
-        /// A pesquisa normal usa Games locais + GameSearchCatalog.
-        /// Não chama o BGG em tempo real.
+        /// Catálogo, jogos locais e (com sessão iniciada) resultados do BGG em tempo real, sem repetições.
         /// </summary>
         [HttpGet("expansion-suggestions")]
         [ProducesResponseType(typeof(List<GameSuggestionDto>), 200)]
@@ -345,17 +357,9 @@ namespace MeepleBoardApi.Controllers
 
             try
             {
-                var suggestions =
-                    await _gameService.SearchExpansionSuggestionsAsync(
-                        query,
-                        offset,
-                        limit,
-                        playerCount,
-                        minBggRating,
-                        sort,
-                        cancellationToken);
-
-                return Ok(suggestions);
+                var page = await _gameService.SearchSuggestionPageAsync(query, offset, limit, true, playerCount, minBggRating, sort, cancellationToken);
+                WriteSearchMeta(page.Meta);
+                return Ok(page.Items);
             }
             catch (OperationCanceledException)
                 when (cancellationToken.IsCancellationRequested)
@@ -399,7 +403,13 @@ namespace MeepleBoardApi.Controllers
         [ProducesResponseType(404)]
         public async Task<IActionResult> GetMatchExpansions(Guid baseGameId, CancellationToken cancellationToken)
         {
-            try { return Ok(await _gameService.GetMatchExpansionsAsync(baseGameId, cancellationToken)); }
+            try
+            {
+                // Body: the list older apps read (they keep only the ones with an id). The header says whether BGG was reached.
+                var options = await _gameService.GetMatchExpansionOptionsAsync(baseGameId, cancellationToken);
+                Response.Headers["X-Expansions-External"] = ExternalName(options.External);
+                return Ok(options.Expansions);
+            }
             catch (KeyNotFoundException ex) { return NotFound(this.Of(ex)); }
         }
 

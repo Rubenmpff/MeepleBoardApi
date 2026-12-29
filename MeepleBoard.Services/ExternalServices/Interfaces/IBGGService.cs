@@ -18,9 +18,19 @@ namespace MeepleBoard.Services.Interfaces
         Task<List<GameSuggestionDto>> SearchGameSuggestionsAsync(string query, int offset = 0, int limit = 10, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// The ranked suggestions BGG has for a query (one /search, then /thing for at most <paramref name="maxCandidates"/>
-        /// best text matches), unpaged and uncached. Throws when BGG fails, so an outage is never mistaken for "no games".
+        /// Every game BGG's /search finds for a query (one request), with only what /search gives: id, name, year and
+        /// whether it is an expansion. Ordered by text match; at most <paramref name="maxItems"/> (Truncated says so).
+        /// Uncached; throws when BGG fails, so an outage is never mistaken for "no games".
         /// </summary>
-        Task<List<GameSuggestionDto>> SearchSuggestionPoolAsync(string query, int maxCandidates, CancellationToken cancellationToken = default);
+        Task<BggSearchListing> SearchListingAsync(string query, int maxItems, CancellationToken cancellationToken = default);
+
+        /// <summary>Cover, players, rating and type of these games (/thing, 20 per request). Uncached; throws when BGG fails.</summary>
+        Task<List<GameSuggestionDto>> GetSuggestionDetailsAsync(IReadOnlyCollection<int> bggIds, CancellationToken cancellationToken = default);
+
+        /// <summary>The expansions BGG links to this base game (id and name only, one /thing). Uncached; throws when BGG fails.</summary>
+        Task<List<GameSuggestionDto>> GetExpansionLinksAsync(int baseGameBggId, CancellationToken cancellationToken = default);
     }
+
+    /// <summary>What BGG's /search found: <c>Truncated</c> when there were more games than the limit kept.</summary>
+    public sealed record BggSearchListing(IReadOnlyList<GameSuggestionDto> Games, bool Truncated);
 }

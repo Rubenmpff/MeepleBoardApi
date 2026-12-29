@@ -156,6 +156,18 @@ namespace MeepleBoard.Infra.Data.Repositories
                 .FirstOrDefaultAsync(g => g.BGGId == bggId, cancellationToken);
         }
 
+        public async Task<IReadOnlyList<Game>> GetByBggIdsAsync(IReadOnlyCollection<int> bggIds, CancellationToken cancellationToken = default)
+        {
+            var ids = bggIds.Where(id => id > 0).Distinct().ToArray();
+            if (ids.Length == 0) return [];
+            var games = new List<Game>(ids.Length);
+            foreach (var batch in ids.Chunk(500))
+                games.AddRange(await _context.Games.AsNoTracking()
+                    .Where(g => g.BGGId.HasValue && EF.Constant(batch).Contains(g.BGGId.Value))
+                    .ToListAsync(cancellationToken));
+            return games;
+        }
+
         public async Task<List<Game>> GetExpansionsForBaseGameAsync(Guid baseGameId, CancellationToken cancellationToken)
         {
             return await _context.Games

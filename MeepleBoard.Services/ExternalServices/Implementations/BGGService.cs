@@ -452,11 +452,102 @@ public class BGGService : IBGGService
         return result;
     }
 
-    public Task<List<GameSuggestionDto>> SearchSuggestionPoolAsync(
+    public async Task<BggSearchListing> SearchListingAsync(
         string query,
-        int maxCandidates,
-        CancellationToken cancellationToken = default) =>
-        RankedSuggestionsAsync(query, Math.Clamp(maxCandidates, 1, 100), throwOnError: true, cancellationToken);
+        int maxItems,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedQuery = NormalizeSearchText(query);
+        if (string.IsNullOrWhiteSpace(normalizedQuery)) return new BggSearchListing([], false);
+
+        var response = await GetWithRetryAsync(
+            $"search?query={Uri.EscapeDataString(query.Trim())}&type=boardgame,boardgameexpansion", cancellationToken);
+        // BGG lists an expansion twice (as boardgame and as boardgameexpansion): one entry per id, an expansion if either says so.
+        var entries = ItemsDocument(response, "/search").Descendants("item")
+            .Select(item =>
+            {
+                var names = item.Elements("name").ToList();
+                var name = (names.FirstOrDefault(n => n.Attribute("type")?.Value == "primary") ?? names.FirstOrDefault())
+                    ?.Attribute("value")?.Value;
+                if (!int.TryParse(item.Attribute("id")?.Value, out var id) || string.IsNullOrWhiteSpace(name)) return null;
+                int? year = int.TryParse(item.Element("yearpublished")?.Attribute("value")?.Value, out var y) && y != 0 ? y : null;
+                return new { Id = id, Name = name.Trim(), Year = year, Expansion = item.Attribute("type")?.Value == "boardgameexpansion" };
+            })
+            .Where(x => x != null)
+            .GroupBy(x => x!.Id)
+            .Select(g => new
+            {
+                Game = new GameSuggestionDto
+                {
+                    BggId = g.Key,
+                    Name = g.First()!.Name,
+                    YearPublished = g.Select(x => x!.Year).FirstOrDefault(v => v.HasValue),
+                    IsExpansion = g.Any(x => x!.Expansion),
+                },
+                Score = CalculateSearchCandidateTextScore(g.First()!.Name, normalizedQuery),
+            })
+            .Where(x => x.Score > double.MinValue)
+            .OrderByDescending(x => x.Score)
+            .ThenBy(x => x.Game.Name.Length)
+            .ThenBy(x => x.Game.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.Game)
+            .ToList();
+
+        var truncated = entries.Count > maxItems;
+        return new BggSearchListing(truncated ? entries.Take(maxItems).ToList() : entries, truncated);
+    }
+
+    public async Task<List<GameSuggestionDto>> GetSuggestionDetailsAsync(
+        IReadOnlyCollection<int> bggIds,
+        CancellationToken cancellationToken = default)
+    {
+        var ids = bggIds.Where(id => id > 0).Distinct().ToList();
+        var details = new List<GameSuggestionDto>();
+        const int batchSize = 20;
+        for (var i = 0; i < ids.Count; i += batchSize)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var response = await GetWithRetryAsync(
+                $"thing?id={string.Join(",", ids.Skip(i).Take(batchSize))}&stats=1&type=boardgame,boardgameexpansion",
+                cancellationToken);
+            foreach (var item in ItemsDocument(response, "/thing").Descendants("item"))
+                if (ParseGameSuggestionItem(item) is { } suggestion) details.Add(suggestion);
+        }
+        return details;
+    }
+
+    /// <summary>
+    /// BGG's answer as an &lt;items&gt; document; anything else (a maintenance page, an &lt;error&gt;) is a failure,
+    /// so an outage is never read as "no games" or "no expansions".
+    /// </summary>
+    private static XDocument ItemsDocument(string? response, string endpoint)
+    {
+        if (!IsXml(response)) throw new HttpRequestException($"BGG {endpoint} returned no XML.");
+        XDocument document;
+        try { document = XDocument.Parse(response!); }
+        catch (System.Xml.XmlException ex) { throw new HttpRequestException($"BGG {endpoint} returned invalid XML.", ex); }
+        if (document.Root?.Name.LocalName != "items") throw new HttpRequestException($"BGG {endpoint} returned <{document.Root?.Name.LocalName}>, not <items>.");
+        return document;
+    }
+
+    public async Task<List<GameSuggestionDto>> GetExpansionLinksAsync(
+        int baseGameBggId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await GetWithRetryAsync($"thing?id={baseGameBggId}&type=boardgame", cancellationToken);
+        var item = ItemsDocument(response, "/thing").Descendants("item")
+            .FirstOrDefault(i => i.Attribute("id")?.Value == baseGameBggId.ToString(CultureInfo.InvariantCulture));
+        if (item is null) return [];
+        // A base game lists its expansions as boardgameexpansion links; inbound ones point the other way (to base games).
+        return item.Elements("link")
+            .Where(l => l.Attribute("type")?.Value == "boardgameexpansion" && l.Attribute("inbound")?.Value != "true")
+            .Select(l => int.TryParse(l.Attribute("id")?.Value, out var id) && !string.IsNullOrWhiteSpace(l.Attribute("value")?.Value)
+                ? new GameSuggestionDto { BggId = id, Name = l.Attribute("value")!.Value.Trim(), IsExpansion = true }
+                : null)
+            .OfType<GameSuggestionDto>()
+            .DistinctBy(x => x.BggId)
+            .ToList();
+    }
 
     private async Task<List<GameSuggestionDto>> SearchGameSuggestionsFromBggAsync(
         string query,
