@@ -50,10 +50,11 @@ Não se criam interfaces, repositórios, abstrações ou pastas só para preench
 | `SessionAutoCloseJob` | A cada 5 minutos | Termina sessões no fim previsto |
 | `MatchCleanupJob` | De hora a hora | Fecha diários expirados |
 | `BGGSyncJob` | Diário | Atualiza dados e ficha BGG dos jogos |
-| `BggSearchTokenRebuildJob` | Manual | Reconstrói o índice de pesquisa do catálogo |
+| `BggSearchTokenRebuildJob` | Manual | Reconstrói o índice de pesquisa do catálogo numa transação (a pesquisa vê sempre o índice anterior completo ou o novo) |
 | `PhotoDeletionJob` | Por pedido | Novas tentativas de apagar fotografias no Cloudinary |
 | `GameImageRefreshJob` | Por pedido | Vai buscar ao BGG a capa de um jogo sem capa (pedida pela última partida do Início), no máximo uma vez a cada 6 horas por jogo; duas novas tentativas |
-| `BggGameCatalogImportJob`, `BggCatalog*EnrichmentJob` | Manual | Importação e enriquecimento do catálogo |
+| `BggGameCatalogImportJob` | Por pedido (upload do administrador) e no arranque | Prepara a importação do dump BGG (staging e catálogo-sombra) e limpa o staging; retoma do checkpoint após interrupção. Nunca publica |
+| `BggCatalog*EnrichmentJob` | Por pedido | Enriquecimento de detalhes do catálogo (com o bloqueio partilhado do catálogo) |
 
 ## Integrações externas (só nomes das chaves)
 
@@ -63,16 +64,45 @@ Não se criam interfaces, repositórios, abstrações ou pastas só para preench
 | JWT | `JWT_KEY` (32 ou mais caracteres), `Jwt:Issuer`, `Jwt:Audience`, `Jwt:ExpiryMinutes` (30 por omissão) |
 | Email (Brevo) | `Brevo:ApiKey`, `Email:SenderEmail`, `Email:SenderName` |
 | Fotografias (Cloudinary) | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (a secção `Cloudinary:*` do appsettings não as substitui) |
-| BoardGameGeek | `Bgg:BaseUrl`, `Bgg:Token` (`Bgg__Token` em variável de ambiente), `Bgg:CatalogPageUrl`, `Bgg:CatalogLocalFilePath` |
+| BoardGameGeek | `Bgg:BaseUrl`, `Bgg:Token` (`Bgg__Token` em variável de ambiente), `Bgg:SearchFallback:*` (opcional), `CatalogImport:*` (opcional, limites da importação) |
 | Push | Serviço HTTP da Expo; tokens guardados por utilizador |
 | OAuth | `Authentication:Google:*`, `Authentication:Apple:*` (só registados com credenciais) |
 | Hangfire | Credenciais do painel |
 
-Nenhum valor está versionado. `appsettings.json` tem as chaves vazias. `appsettings.Development.json` está versionado com configuração de registos e um caminho Windows do catálogo; nunca pôr segredos nele. Localmente usar user-secrets ou variáveis de ambiente; em QA e produção, as definições do App Service.
+Nenhum valor está versionado. `appsettings.json` tem as chaves vazias. `appsettings.Development.json` está versionado só com configuração de registos; nunca pôr segredos nele. Localmente usar user-secrets ou variáveis de ambiente; em QA e produção, as definições do App Service.
+
+## Catálogo BGG e pesquisa
+
+A pesquisa de jogos (`/game/suggestions`, `/count`, `/base-search`, `/expansion-suggestions`) usa o catálogo local `GameSearchCatalog` (e os tokens `GameSearchToken`): texto, filtros, ordenação, páginas e total na mesma fonte. Os jogos reais (`Game`) só são criados quando alguém escolhe um (`POST /game/import/{bggId}`), com a ficha completa pela XML API.
+
+**Fallback BGG** (`BggSearchFallback`): só quando o catálogo não tem **nenhum** título para a pesquisa (com 3 ou mais letras), pergunta ao BGG (`/search` e `/thing` para os 40 melhores títulos, 3 pedidos no máximo). Filtros, ordenação, páginas e total aplicam-se a esse conjunto com as mesmas regras do catálogo; nada é importado. Proteções: cache por pesquisa (6 h; «sem jogos» 30 min), uma consulta partilhada por pedidos simultâneos iguais, máximo de 12 consultas novas por minuto e 2 em paralelo para toda a API, tempo-limite próprio de 20 s (cancelar um pedido não desperdiça a consulta), pausa de 60 s após uma falha (uma falha nunca é guardada como «sem jogos»). A App já espera pela pausa na escrita (400–450 ms), cancela pedidos antigos e só pesquisa com 2 ou 3 letras. Desligável com `Bgg:SearchFallback:Enabled=false`.
+
+**Importação do dump** (só administradores, sem ecrã na App; `MeepleBoard/admin/bgg/catalog`):
+
+| Rota | O que faz |
+| --- | --- |
+| `POST imports` (multipart `file`) | Valida o CSV ou ZIP (tamanho ≤ 50 MB, ZIP com um único CSV, sem arquivos dentro, sem cifra, ≤ 300 MB descomprimido e rácio ≤ 50:1, UTF-8, cabeçalho do dump, linhas ≤ 16 KB, ≥ 1000 jogos válidos e ≤ 5 % de linhas inválidas), calcula o SHA-256 e põe em fila |
+| `GET imports`, `GET imports/{id}`, `GET state`, `GET audit` | Estado, histórico e auditoria (só leitura) |
+| `POST imports/{id}/publish` | Publica o catálogo preparado (troca atómica `ALTER TABLE SWITCH`) |
+| `POST rollback` | Repõe o catálogo anterior (uma vez) |
+| `POST previous/discard` | Liberta o espaço do catálogo anterior |
+| `POST imports/{id}/resume`, `/cancel` | Retoma uma falhada ou cancela |
+
+Regras: uma importação ativa de cada vez; o ficheiro fica na base só até ao fim do staging; o mesmo ficheiro já publicado é recusado e, se falhou, é retomado; uma interrupção retoma do último lote gravado (no arranque ou quando o heartbeat do worker fica parado 2 minutos); jogos que o dump já não lista e os detalhes enriquecidos são mantidos; rollback e descarte são recusados enquanto há uma importação ativa. Publicação, rollback, estado e auditoria acontecem na mesma transação, com bloqueio exclusivo do catálogo; o enriquecimento grava com o bloqueio partilhado. A auditoria (`AdminAuditEntries`) não aceita UPDATE nem DELETE (trigger). Exemplo: `curl -H "Authorization: Bearer …" -F file=@boardgames_ranks.zip …/MeepleBoard/admin/bgg/catalog/imports`.
+
+Verificação local com SQL: `dotnet run --project tools/CatalogImportChecks --no-launch-profile` (cria e apaga uma base descartável no SQL dos DeviceTests).
+
+**Licenciamento BGG por esclarecer antes de uso comercial** (a aprovação de 11/02/2026 cobre a XML API):
+1. O ficheiro de rankings (dump) está coberto por essa aprovação, ou precisa de autorização própria?
+2. Uso comercial (anúncios, subscrição, preço) exige a licença comercial do BGG? Em que condições?
+3. Quanto tempo se pode guardar a cópia local do catálogo e com que frequência deve ser atualizada?
+4. Tokens de pesquisa, normalização de nomes e rankings combinados contam como «modificação» dos dados?
+5. Onde deve aparecer a atribuição nos resultados da pesquisa (catálogo e fallback)?
+6. O token de QA está registado como uso não comercial?
 
 ## Dados
 
-- 36 migrações em `MeepleBoard.Infra.Data/Migrations`. Para QA e produção gera-se um script idempotente a partir da última migração aplicada nesse ambiente; ver [publicacao.md](publicacao.md).
+- 42 migrações em `MeepleBoard.Infra.Data/Migrations`. Para QA e produção gera-se um script idempotente a partir da última migração aplicada nesse ambiente; ver [publicacao.md](publicacao.md).
 - Os `Down` de `PreserveJournalHalfRatings` e `AddExplicitMatchOutcomes` recusam conversões destrutivas. A recuperação faz-se por restauro da base, não por downgrade.
 
 ## Dívida técnica conhecida

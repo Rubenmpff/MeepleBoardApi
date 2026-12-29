@@ -30,6 +30,11 @@ namespace MeepleBoard.Infra.Data.Context
 
         // ── Índice auxiliar por palavras para autocomplete ───────────────────
         public DbSet<GameSearchToken> GameSearchTokens { get; set; }
+        public DbSet<CatalogImportRun> CatalogImportRuns => Set<CatalogImportRun>();
+        public DbSet<CatalogImportRow> CatalogImportRows => Set<CatalogImportRow>();
+        public DbSet<CatalogImportFile> CatalogImportFiles => Set<CatalogImportFile>();
+        public DbSet<CatalogPublication> CatalogPublications => Set<CatalogPublication>();
+        public DbSet<AdminAuditEntry> AdminAuditEntries => Set<AdminAuditEntry>();
 
         public DbSet<GameSession> GameSessions { get; set; }
         public DbSet<GameSessionPlayer> GameSessionPlayers { get; set; }
@@ -362,6 +367,61 @@ namespace MeepleBoard.Infra.Data.Context
                     .IsRequired();
 
                 b.ToTable("GameSearchToken");
+            });
+
+            /* ==========================================================
+               CATALOGUE IMPORTS (admin upload of the BGG ranks dump)
+            ========================================================== */
+
+            modelBuilder.Entity<CatalogImportRun>(b =>
+            {
+                b.HasKey(x => x.Id);
+                b.Property(x => x.FileName).IsRequired().HasMaxLength(255);
+                b.Property(x => x.Sha256).IsRequired().HasMaxLength(64).IsFixedLength().IsUnicode(false);
+                b.Property(x => x.ErrorCode).HasMaxLength(64).IsUnicode(false);
+                b.Property(x => x.Status).HasConversion<int>();
+                b.HasIndex(x => x.Sha256);
+                b.HasIndex(x => x.CreatedAt);
+                // One active import at a time, enforced by the database (not only by the code).
+                b.HasIndex(x => x.ActiveSlot).IsUnique().HasFilter("[ActiveSlot] IS NOT NULL");
+                b.ToTable("CatalogImportRuns");
+            });
+
+            modelBuilder.Entity<CatalogImportRow>(b =>
+            {
+                b.HasKey(x => new { x.RunId, x.BggId });
+                b.Property(x => x.Name).IsRequired().HasMaxLength(500);
+                b.Property(x => x.NormalizedName).IsRequired().HasMaxLength(500);
+                b.Property(x => x.AverageRating).HasPrecision(8, 5);
+                b.ToTable("CatalogImportRows");
+            });
+
+            modelBuilder.Entity<CatalogImportFile>(b =>
+            {
+                b.HasKey(x => x.RunId);
+                b.Property(x => x.Content).IsRequired();
+                b.ToTable("CatalogImportFiles");
+            });
+
+            modelBuilder.Entity<CatalogPublication>(b =>
+            {
+                b.HasKey(x => x.Id);
+                b.Property(x => x.Id).ValueGeneratedNever();
+                b.ToTable("CatalogPublication");
+                b.HasData(new { Id = 1, PreviousAvailable = false, UpdatedAt = new DateTime(2026, 12, 27, 0, 0, 0, DateTimeKind.Utc) });
+            });
+
+            modelBuilder.Entity<AdminAuditEntry>(b =>
+            {
+                b.HasKey(x => x.Id);
+                b.Property(x => x.Action).IsRequired().HasMaxLength(64).IsUnicode(false);
+                b.Property(x => x.TargetType).IsRequired().HasMaxLength(64).IsUnicode(false);
+                b.Property(x => x.Outcome).IsRequired().HasMaxLength(32).IsUnicode(false);
+                b.Property(x => x.Details).HasMaxLength(AdminAuditEntry.MaxDetails);
+                b.HasIndex(x => x.OccurredAt);
+                b.HasIndex(x => new { x.TargetType, x.TargetId });
+                // Append-only: a trigger refuses UPDATE and DELETE (created in the migration).
+                b.ToTable("AdminAuditEntries", t => t.HasTrigger("TR_AdminAuditEntries_AppendOnly"));
             });
 
 

@@ -4,6 +4,7 @@ using FluentValidation;
 using MeepleBoard.Domain.Interfaces;
 using MeepleBoard.Infra.Data.Context;
 using MeepleBoard.Infra.Data.Repositories;
+using MeepleBoard.Services.Catalog;
 using MeepleBoard.Services.ExternalServices.Implementations;
 using MeepleBoard.Services.ExternalServices.Interfaces;
 using MeepleBoard.Services.Implementations;
@@ -14,7 +15,6 @@ using MeepleBoard.Services.Mapping.AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using System.Net.Http.Headers;
 
 namespace MeepleBoard.CrossCutting.IoC
 {
@@ -240,45 +240,22 @@ namespace MeepleBoard.CrossCutting.IoC
                 NotificationService>();
 
             /*
-             * Importação do catálogo oficial do BoardGameGeek.
-             *
-             * Reutiliza:
-             * - Bgg:Token
-             * - Bgg:CatalogPageUrl
-             *
-             * Bgg:BaseUrl continua reservado para a XML API.
+             * Importação do catálogo oficial do BoardGameGeek: o administrador envia o dump
+             * (CSV ou ZIP) e publica explicitamente. Ver MeepleBoard.Services.Catalog.
              */
-            services.AddHttpClient<
+            services.Configure<CatalogImportOptions>(
+                configuration.GetSection(CatalogImportOptions.Section));
+            services.AddSingleton<
                 IBggGameCatalogImportService,
-                BggGameCatalogImportService>(
-                client =>
-                {
-                    var catalogPageUrl =
-                        configuration["Bgg:CatalogPageUrl"];
+                BggGameCatalogImportService>();
+            services.AddScoped<ICatalogImportRepository, CatalogImportRepository>();
+            services.AddScoped<ICatalogImportService, CatalogImportService>();
 
-                    var token =
-                        configuration["Bgg:Token"];
-
-                    if (Uri.TryCreate(
-                        catalogPageUrl,
-                        UriKind.Absolute,
-                        out var catalogUri))
-                    {
-                        client.BaseAddress =
-                            catalogUri;
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(token))
-                    {
-                        client.DefaultRequestHeaders.Authorization =
-                            new AuthenticationHeaderValue(
-                                "Bearer",
-                                token.Trim());
-                    }
-
-                    client.Timeout =
-                        TimeSpan.FromMinutes(5);
-                });
+            // Pesquisa no BGG só para o que o catálogo local não conhece (cache, partilha e limite de pedidos).
+            services.Configure<BggSearchFallbackOptions>(
+                configuration.GetSection(BggSearchFallbackOptions.Section));
+            services.AddHttpContextAccessor();
+            services.AddSingleton<BggSearchFallback>();
 
             /* =========================================================
                JOBS HANGFIRE
