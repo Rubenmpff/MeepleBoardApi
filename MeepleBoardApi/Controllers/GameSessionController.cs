@@ -205,6 +205,46 @@ namespace MeepleBoardApi.Controllers
         }
 
         /// <summary>
+        /// Quem organiza retira um convite ou um participante enquanto a sessão está aberta (agendada ou a decorrer).
+        /// As partidas já registadas não mudam. 403 a quem não organiza; 409 numa sessão terminada ou cancelada, ou ao
+        /// retirar o único convidado de uma sessão a decorrer (encerra-se).
+        /// </summary>
+        [HttpDelete("{sessionId:guid}/players/{userId:guid}")]
+        [ProducesResponseType(204)]
+        [ProducesResponseType(403)]
+        [ProducesResponseType(404)]
+        [ProducesResponseType(409)]
+        public Task<IActionResult> RemovePlayer(Guid sessionId, Guid userId) =>
+            Change(actor => _sessionService.RemovePlayerAsync(sessionId, actor, userId));
+
+        /// <summary>
+        /// Um participante sai da sessão aberta. Quem organiza não sai (encerra ou cancela). Se for o último convidado de
+        /// uma sessão a decorrer, a sessão termina nesse momento. As partidas já registadas não mudam.
+        /// </summary>
+        [HttpPost("{sessionId:guid}/leave")]
+        [ProducesResponseType(204)]
+        [ProducesResponseType(403)]
+        [ProducesResponseType(409)]
+        public Task<IActionResult> Leave(Guid sessionId) =>
+            Change(actor => _sessionService.LeaveAsync(sessionId, actor));
+
+        private async Task<IActionResult> Change(Func<Guid, Task> action)
+        {
+            Guid authUserId;
+            try { authUserId = GetAuthUserId(); }
+            catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = this.Of(ex) }); }
+            try
+            {
+                await action(authUserId);
+                return NoContent();
+            }
+            catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+        }
+
+        /// <summary>
         /// O organizador termina já a sessão a decorrer. Repetir devolve 200 sem mudar a hora guardada.
         /// 403 a quem não organiza; 409 numa sessão agendada (cancela-se) ou cancelada.
         /// </summary>
@@ -270,7 +310,7 @@ namespace MeepleBoardApi.Controllers
         }
 
         /// <summary>
-        /// O organizador cancela (apaga) uma sessão agendada. 403 a quem não organiza;
+        /// O organizador cancela uma sessão agendada, que fica no histórico como «Cancelada». 403 a quem não organiza;
         /// 409 numa sessão a decorrer (termina-se) ou já terminada.
         /// </summary>
         [HttpPost("{id:guid}/cancel")]

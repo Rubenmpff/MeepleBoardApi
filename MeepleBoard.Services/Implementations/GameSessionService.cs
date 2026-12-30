@@ -158,8 +158,11 @@ namespace MeepleBoard.Services.Implementations
             if (user == null) throw new KeyNotFoundException("Utilizador não encontrado.");
 
             var existing = await _sessionPlayerRepository.GetBySessionAndUserAsync(sessionId, targetUserId);
-            if (existing != null)
+            // Someone who left or was removed may be invited again while the session is open; anyone else only once.
+            if (existing != null && (existing.IsCurrent || existing.Status == GameSessionInviteStatus.Declined))
                 throw new InvalidOperationException("Este utilizador já foi convidado ou já pertence à sessão.");
+            if (existing != null && session.Status is "Closed")
+                throw new InvalidOperationException("Esta sessão já terminou.");
 
             if (!await _friendships.ExistsAcceptedAsync(organizerId, targetUserId))
                 throw new ArgumentException("Só podes convidar amigos com amizade aceite.");
@@ -169,8 +172,8 @@ namespace MeepleBoard.Services.Implementations
             if (await _community.AnyBlockWithAsync(targetUserId, present))
                 throw new ArgumentException(CannotInvite);
 
-            var invite = new GameSessionPlayer(sessionId, targetUserId, isOrganizer: false);
-            await _sessionPlayerRepository.AddAsync(invite);
+            if (existing != null) existing.Reinvite();
+            else await _sessionPlayerRepository.AddAsync(new GameSessionPlayer(sessionId, targetUserId, isOrganizer: false));
 
             await _sessionRepository.SaveChangesAsync();
             var organizer = await _userRepository.GetByIdAsync(organizerId);
@@ -210,6 +213,8 @@ namespace MeepleBoard.Services.Implementations
 
             if (link.IsOrganizer)
                 throw new InvalidOperationException("Organizer não precisa de responder a convite.");
+            if (link.Status is GameSessionInviteStatus.Left or GameSessionInviteStatus.Removed)
+                throw new InvalidOperationException("Já não fazes parte desta sessão.");
 
             if (accept)
             {
@@ -231,6 +236,74 @@ namespace MeepleBoard.Services.Implementations
             if (mine == null || mine.IsOrganizer || mine.Status != GameSessionInviteStatus.Pending || blocked.Count == 0) return true;
             return !blocked.Contains(session.OrganizerId)
                 && !session.Players.Any(p => p.UserId != userId && p.Status == GameSessionInviteStatus.Accepted && blocked.Contains(p.UserId));
+        }
+
+        /* ── Remover / Sair ──────────────────────────────────────────────────── */
+
+        public async Task RemovePlayerAsync(Guid sessionId, Guid organizerId, Guid userId)
+        {
+            if (sessionId == Guid.Empty || userId == Guid.Empty) throw new ArgumentException("Sessão ou utilizador inválido.");
+            var session = await _sessionRepository.GetByIdWithPlayersForUpdateAsync(sessionId)
+                ?? throw new KeyNotFoundException("Sessão não encontrada.");
+            if (session.OrganizerId != organizerId)
+                throw new UnauthorizedAccessException("Só quem organiza pode remover pessoas da sessão.");
+            RequireOpen(session);
+            var link = session.Players.FirstOrDefault(p => p.UserId == userId)
+                ?? throw new KeyNotFoundException("Esta pessoa não está na sessão.");
+            // A running session keeps at least one guest: without them, it is ended instead.
+            if (session.Status == "Active" && link.Status == GameSessionInviteStatus.Accepted && session.AcceptedGuestCount == 1)
+                throw new InvalidOperationException("É o único convidado que aceitou. Para terminar a sessão, encerra-a.");
+            link.RemoveByOrganizer();
+            await _sessionRepository.SaveChangesAsync();
+            await NotifyAsync(new[] { userId }, "📅 Sessão atualizada", $"Já não estás na sessão \"{session.Name}\".", session.Id);
+        }
+
+        public async Task LeaveAsync(Guid sessionId, Guid userId)
+        {
+            if (sessionId == Guid.Empty || userId == Guid.Empty) throw new ArgumentException("Sessão ou utilizador inválido.");
+            var session = await _sessionRepository.GetByIdWithPlayersForUpdateAsync(sessionId)
+                ?? throw new KeyNotFoundException("Sessão não encontrada.");
+            var link = session.Players.FirstOrDefault(p => p.UserId == userId)
+                ?? throw new UnauthorizedAccessException("Não pertences a esta sessão.");
+            if (link.IsOrganizer || session.OrganizerId == userId)
+                throw new InvalidOperationException("Quem organiza não sai da sessão: encerra-a ou cancela-a.");
+            RequireOpen(session);
+            // The last guest of a running session leaving ends it at this moment; its matches stay as they are.
+            var ends = session.Status == "Active" && link.Status == GameSessionInviteStatus.Accepted && session.AcceptedGuestCount == 1;
+            if (ends) session.CloseSession();
+            link.Leave();
+            await _sessionRepository.SaveChangesAsync();
+            if (_notifications == null) return;
+            try
+            {
+                var who = (await _userRepository.GetByIdAsync(userId))?.UserName;
+                who = string.IsNullOrWhiteSpace(who) || User.IsDeletedMarker(who) ? "Alguém" : who;
+                await NotifyAsync(new[] { session.OrganizerId }, "📅 Sessão atualizada",
+                    ends ? $"{who} saiu de \"{session.Name}\" e a sessão terminou." : $"{who} saiu de \"{session.Name}\".", session.Id);
+            }
+            catch { /* the change stands */ }
+        }
+
+        /// <summary>Open: not ended and not cancelled (waiting for its start, or running).</summary>
+        private static void RequireOpen(GameSession session)
+        {
+            if (session.IsCancelled) throw new InvalidOperationException("Esta sessão foi cancelada.");
+            if (session.Status == "Closed") throw new InvalidOperationException("Esta sessão já terminou.");
+        }
+
+        /// <summary>Best effort, for people who want session notifications; a failed push never undoes the change.</summary>
+        private async Task NotifyAsync(IEnumerable<Guid> people, string title, string body, Guid sessionId)
+        {
+            if (_notifications == null) return;
+            try
+            {
+                var tokens = new List<string>();
+                foreach (var id in people)
+                    if ((await _userRepository.GetByIdAsync(id))?.PushTokenFor(NotificationKind.Invitations) is string token) tokens.Add(token);
+                if (tokens.Count > 0)
+                    await _notifications.SendToManyAsync(tokens, title, body, new { type = "session_update", sessionId = sessionId.ToString() });
+            }
+            catch { /* the change stands */ }
         }
 
         /* ── Encerrar / Cancelar ─────────────────────────────────────────────── */

@@ -14,6 +14,10 @@ namespace MeepleBoard.Services.Interfaces
 
         /// <summary>Convidado aceita ou recusa o convite.</summary>
         Task RespondInviteAsync(Guid sessionId, Guid userId, bool accept);
+        /// <summary>Whoever organises removes an invitation or a participant while the session is open.</summary>
+        Task RemovePlayerAsync(Guid sessionId, Guid organizerId, Guid userId);
+        /// <summary>A participant leaves an open session; the last guest leaving a running session ends it.</summary>
+        Task LeaveAsync(Guid sessionId, Guid userId);
 
         /// <summary>Encerra a sessão com sucesso (Closed). Só organizer.</summary>
         Task CloseSessionAsync(Guid sessionId, Guid organizerId);
