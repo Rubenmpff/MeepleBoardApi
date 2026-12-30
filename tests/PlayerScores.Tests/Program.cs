@@ -355,6 +355,90 @@ await Check("later invitation still requires the organizer", async () => {
     catch (InvalidOperationException) { Assert(f.Links.Count == 0); }
 });
 
+// ── Correcting the players of a saved match (PUT /matches/{id}/players) ──
+async Task<(Fixture f, Guid other)> Saved2() {
+    var f = new Fixture(); var other = Guid.NewGuid();
+    await f.Service.CreateAsync(f.Make(other: other), f.UserId); f.Saved = 0; return (f, other);
+}
+UpdateMatchPlayersDto Players(List<Guid> ids, string mode = "COMPETITIVE", string? result = "Win", List<Guid>? winners = null, bool? scores = null, List<CreateMatchPlayerScoreDto>? values = null) =>
+    new() { PlayerIds = ids, GameMode = mode, Result = result, ResultPlayerIds = winners, ScoresEnabled = scores, PlayerScores = values };
+async Task Refused<T>(Fixture f, UpdateMatchPlayersDto dto, Guid? actor = null) where T : Exception {
+    var before = f.Match!.MatchPlayers.Select(p => (p.UserId, p.Outcome, p.Score)).ToList(); var winner = f.Match.WinnerId;
+    try { await f.Service.UpdatePlayersAsync(f.Match.Id, actor ?? f.UserId, dto); throw new Exception("Expected " + typeof(T).Name); }
+    catch (T) { }
+    Assert(f.Saved == 0 && f.Removing.Count == 0 && f.Match.WinnerId == winner);
+    Assert(f.Match.MatchPlayers.Select(p => (p.UserId, p.Outcome, p.Score)).SequenceEqual(before));
+}
+await Check("players corrected with the result in one save: one replaced, the new winner set, the removed player gone", async () => {
+    var (f, other) = await Saved2(); var third = Guid.NewGuid();
+    var dto = await f.Service.UpdatePlayersAsync(f.Match!.Id, f.UserId, Players(new() { f.UserId, third }, winners: new() { third }));
+    Assert(f.Saved == 1 && f.Match.MatchPlayers.Select(p => p.UserId).ToHashSet().SetEquals(new[] { f.UserId, third }));
+    Assert(f.Match.WinnerId == third && f.Match.Result == "Win" && f.Match.GameMode == "COMPETITIVE");
+    Assert(f.Match.MatchPlayers.Single(p => p.UserId == third).Outcome == "Win" && f.Match.MatchPlayers.Single(p => p.UserId == f.UserId).Outcome == "Loss");
+    Assert(dto.Players.Count == 2 && dto.Players.All(p => p.UserId != other));
+});
+await Check("whoever registered stays; only they correct; the result is always stated again; nothing is written when refused", async () => {
+    var (f, other) = await Saved2();
+    await Refused<ArgumentException>(f, Players(new() { other, Guid.NewGuid() }, winners: new() { other }));
+    await Refused<UnauthorizedAccessException>(f, Players(new() { f.UserId, other }, winners: new() { other }), actor: other);
+    await Refused<ArgumentException>(f, Players(new() { f.UserId, other }, result: null));
+});
+await Check("winners, ties and teams must refer to the corrected players", async () => {
+    var (f, other) = await Saved2(); var gone = Guid.NewGuid();
+    await Refused<ArgumentException>(f, Players(new() { f.UserId, other }, winners: new() { gone }));
+    await Refused<ArgumentException>(f, Players(new() { f.UserId, other }, result: "Draw", winners: new() { f.UserId }));
+    await Refused<ArgumentException>(f, Players(new() { f.UserId, other, gone }, mode: "SOLO", result: "Win"));
+    await f.Service.UpdatePlayersAsync(f.Match!.Id, f.UserId, Players(new() { f.UserId, other, gone }, mode: "COOPERATIVE", result: "Loss"));
+    Assert(f.Match.MatchPlayers.Count == 3 && f.Match.MatchPlayers.All(p => p.Outcome == "Loss" && !p.IsWinner) && f.Match.WinnerId == null);
+});
+await Check("scores follow the corrected players: one each when enabled, none otherwise; a removed player's score leaves with them", async () => {
+    var (f, other) = await Saved2(); var third = Guid.NewGuid();
+    await Refused<ArgumentException>(f, Players(new() { f.UserId, third }, winners: new() { third }, scores: true, values: new() { new() { UserId = third, Score = 40 } }));
+    await Refused<ArgumentException>(f, Players(new() { f.UserId, third }, winners: new() { third }, values: new() { new() { UserId = other, Score = 3 } }));
+    await f.Service.UpdatePlayersAsync(f.Match!.Id, f.UserId, Players(new() { f.UserId, third }, winners: new() { third }, scores: true,
+        values: new() { new() { UserId = third, Score = 40 }, new() { UserId = f.UserId, Score = 0 } }));
+    Assert(f.Match.MatchPlayers.Single(p => p.UserId == third).Score == 40 && f.Match.MatchPlayers.Single(p => p.UserId == f.UserId).Score == 0);
+    await f.Service.UpdatePlayersAsync(f.Match.Id, f.UserId, Players(new() { f.UserId, third }, winners: new() { third }, scores: false));
+    Assert(f.Match.MatchPlayers.All(p => p.Score == null));
+});
+await Check("a removed player's diary entry is kept (no longer counted nor readable by them) and the game's rating is recomputed", async () => {
+    var (f, other) = await Saved2();
+    var entry = new MatchJournalEntry(f.Match!.Id, other); entry.Update(9, "nota", null); f.Match.JournalEntries.Add(entry);
+    var recomputes = f.Recomputes;
+    await f.Service.UpdatePlayersAsync(f.Match.Id, f.UserId, Players(new() { f.UserId, Guid.NewGuid() }, winners: new() { f.UserId }));
+    Assert(f.Recomputes == recomputes + 1);
+    Assert(f.Match.JournalEntries.Contains(entry) && f.Match.MatchPlayers.All(p => p.UserId != other));
+    try { MatchService.RequireParticipant(f.Match, other); throw new Exception("Expected refusal"); } catch (UnauthorizedAccessException) { }
+});
+
+// The older single-player routes (DELETE …/players/{id}) keep the same guarantees.
+async Task<(Fixture f, MatchPlayerService legacy, Guid peer, Guid third, List<MatchPlayer> deleted)> Legacy() {
+    var f = new Fixture(); var peer = Guid.NewGuid(); var third = Guid.NewGuid();
+    await f.Service.CreateAsync(f.Make(other: peer), f.UserId);
+    await f.Service.UpdatePlayersAsync(f.Match!.Id, f.UserId, Players(new() { f.UserId, peer, third }, winners: new() { peer }));
+    var deleted = new List<MatchPlayer>();
+    var repo = Stub.Create<IMatchPlayerRepository>((m, a) => m.Name switch {
+        "GetByMatchAndPlayerAsync" => Task.FromResult(f.Match.MatchPlayers.FirstOrDefault(p => p.UserId == (Guid)a![1]!)),
+        "DeleteAsync" => Delete(deleted, (MatchPlayer)a![0]!),
+        "CommitAsync" => Task.FromResult(1),
+        _ => throw new Exception("Unexpected call: " + m.Name) });
+    var matches = Stub.Create<IMatchRepository>((m, a) => m.Name == "GetByIdAsync" ? new ValueTask<Match?>(f.Match) : throw new Exception(m.Name));
+    var legacy = new MatchPlayerService(repo, Stub.Create<IUserRepository>((m, a) => throw new Exception(m.Name)), matches,
+        new MapperConfiguration(c => c.AddProfile<MappingEntityToDto>()).CreateMapper(), Microsoft.Extensions.Logging.Abstractions.NullLogger<MatchPlayerService>.Instance);
+    return (f, legacy, peer, third, deleted);
+}
+static Task Delete(List<MatchPlayer> deleted, MatchPlayer p) { deleted.Add(p); return Task.CompletedTask; }
+await Check("single-player removal: never whoever registered nor a winner (correct the result too); a loser may leave", async () => {
+    var (f, legacy, peer, third, deleted) = await Legacy();
+    foreach (var target in new[] { f.UserId, peer }) {
+        try { await legacy.RemovePlayerFromMatchAsync(f.Match!.Id, target, f.UserId); throw new Exception("Expected refusal"); }
+        catch (InvalidOperationException) { }
+    }
+    Assert(deleted.Count == 0);
+    await legacy.RemovePlayerFromMatchAsync(f.Match!.Id, third, f.UserId);
+    Assert(deleted.Single().UserId == third);
+});
+
 
 Console.WriteLine($"{passed} focused service/contract tests passed.");
 
@@ -380,6 +464,8 @@ class Fixture {
             _ => throw new Exception(m.Name)
         });
         var players = Proxy<IMatchPlayerRepository>((m, a) => {
+            // A removal is only marked; the save applies it, as EF does.
+            if (m.Name == "Remove") { Removing.Add((MatchPlayer)a![0]!); return null; }
             if (m.Name != "AddAsync") throw new Exception(m.Name);
             Match!.MatchPlayers.Add((MatchPlayer)a![0]!); return Task.CompletedTask;
         });
@@ -387,12 +473,13 @@ class Fixture {
             "GetByIdAsync" => Task.FromResult<Game?>(Game),
             "GetByIdsAsync" => Task.FromResult<IReadOnlyList<Game>>(Known.Where(g => ((IEnumerable<Guid>)a![0]!).Contains(g.Id)).ToList()),
             // Registration recalculates the game's MeepleBoard rating through the single routine.
-            "RecomputeMeepleBoardRatingAsync" => Task.FromResult(true),
+            "RecomputeMeepleBoardRatingAsync" => Recompute(),
             "UpdateAsync" => Task.CompletedTask,
             _ => throw new Exception(m.Name)
         });
         var journals = Proxy<ICampaignRepository>((m, a) => m.Name switch {
             "AddJournalEntryAsync" => AddEntry((MatchJournalEntry)a![0]!),
+            "GetCampaignIdForMatchAsync" => Task.FromResult<Guid?>(null),
             "SaveChangesAsync" => Task.CompletedTask,
             _ => throw new Exception(m.Name)
         });
@@ -421,7 +508,10 @@ class Fixture {
         }
         return Task.FromResult(result);
     }
-    Task<int> Save() { Saved++; foreach (var (id, ids) in Staged) Stored[id] = ids.ToList(); Staged.Clear(); return Task.FromResult(1); }
+    public int Recomputes;
+    Task<bool> Recompute() { Recomputes++; return Task.FromResult(true); }
+    public List<MatchPlayer> Removing = new();
+    Task<int> Save() { Saved++; foreach (var p in Removing) Match!.MatchPlayers.Remove(p); Removing.Clear(); foreach (var (id, ids) in Staged) Stored[id] = ids.ToList(); Staged.Clear(); return Task.FromResult(1); }
     public Dictionary<Guid, List<Guid>> Staged = new(), Stored = new();
     public List<Game> Known = new();
     Task Stage(Guid id, IReadOnlyCollection<Guid> ids) { Staged[id] = ids.ToList(); return Task.CompletedTask; }

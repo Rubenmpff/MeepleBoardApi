@@ -162,6 +162,9 @@ namespace MeepleBoard.Infra.Data.Repositories
 
         // ── Partidas ──────────────────────────────────────────────────────────
 
+        public async Task<Guid?> GetCampaignIdForMatchAsync(Guid matchId, CancellationToken ct = default) =>
+            await _context.CampaignMatches.Where(cm => cm.MatchId == matchId).Select(cm => (Guid?)cm.CampaignId).FirstOrDefaultAsync(ct);
+
         public async Task<CampaignMatch?> GetCampaignMatchAsync(
             Guid campaignId, Guid matchId, CancellationToken ct = default)
         {

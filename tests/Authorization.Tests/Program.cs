@@ -208,6 +208,7 @@ var openBefore = new (HttpMethod Method, string Path, object? Body)[] {
     (HttpMethod.Delete, $"/MeepleBoard/users/{f.Peer}", null),
     (HttpMethod.Post, $"/MeepleBoard/matches/{f.Match.Id}/players", new { userId = f.Outsider }),
     (HttpMethod.Delete, $"/MeepleBoard/matches/{f.Match.Id}/players/{f.Peer}", null),
+    (HttpMethod.Put, $"/MeepleBoard/matches/{f.Match.Id}/players", new { playerIds = new[] { f.Author }, gameMode = "SOLO", result = "Win" }),
     (HttpMethod.Post, "/MeepleBoard/game", new { name = "Visitor game" }), (HttpMethod.Get, "/MeepleBoard/game/search?name=Visitor", null),
     (HttpMethod.Post, "/MeepleBoard/game/import/1", null), (HttpMethod.Get, "/MeepleBoard/BGG/hot", null),
     (HttpMethod.Get, "/MeepleBoard/BGG/search?name=Visitor", null), (HttpMethod.Get, "/MeepleBoard/BGG/1", null),
@@ -229,6 +230,8 @@ foreach (var user in new[] { f.Peer, f.Outsider, f.SessionMember })
     await Check("only the creator changes who played: " + user, async () => {
         await Expect(HttpMethod.Post, $"/MeepleBoard/matches/{f.Match.Id}/players", user, HttpStatusCode.Forbidden, new { userId = f.Outsider });
         await Expect(HttpMethod.Delete, $"/MeepleBoard/matches/{f.Match.Id}/players/{f.Peer}", user, HttpStatusCode.Forbidden);
+        await Expect(HttpMethod.Put, $"/MeepleBoard/matches/{f.Match.Id}/players", user, HttpStatusCode.Forbidden,
+            new { playerIds = new[] { f.Author, user }, gameMode = "COMPETITIVE", result = "Win", resultPlayerIds = new[] { user } });
         Assert(f.Match.MatchPlayers.Count == 2 && f.Match.MatchPlayers.Any(p => p.UserId == f.Peer), "players unchanged");
     });
 await Check("a legacy match without a known creator is never changed", async () => {
@@ -242,6 +245,9 @@ await Check("the creator adds and removes a player; failures carry no internal d
     Assert(f.Match.MatchPlayers.Count == 2 && !f.Match.MatchPlayers.Any(p => p.UserId == f.Outsider), "removed");
     var missing = await Expect(HttpMethod.Delete, $"/MeepleBoard/matches/{f.Match.Id}/players/{f.Outsider}", f.Author, HttpStatusCode.NotFound);
     Assert(!missing.Contains("Exception") && !missing.Contains(" at "), "no stack or exception text");
+    // Removing whoever registered is refused with the reason, as 409 (never a 500).
+    var self = await Expect(HttpMethod.Delete, $"/MeepleBoard/matches/{f.Match.Id}/players/{f.Author}", f.Author, HttpStatusCode.Conflict);
+    Assert(self.Contains("Quem registou a partida não pode ser removido."), "the reason is said");
 });
 // Experiences: every route needs an account; moderation is for administrators (participant rules: service checks, see Experiences).
 var publication = $"/MeepleBoard/campaigns/matches/{f.Match.Id}/journal/publication";

@@ -51,6 +51,8 @@ namespace MeepleBoard.Services.Interfaces
         Task UpdateDurationAsync(Guid matchId, Guid userId, int? minutes, string? method, CancellationToken cancellationToken = default);
         Task UpdateExpansionsAsync(Guid matchId, Guid userId, IReadOnlyCollection<Guid> expansionIds, CancellationToken cancellationToken = default, IReadOnlyCollection<int>? expansionBggIds = null);
         Task<int> UpdateAsync(MatchDto matchDto, Guid userId, CancellationToken cancellationToken = default);
+        /// <summary>Whoever registered corrects the players and the result together; see UpdateMatchPlayersDto.</summary>
+        Task<MatchDto> UpdatePlayersAsync(Guid matchId, Guid actorId, UpdateMatchPlayersDto dto, CancellationToken cancellationToken = default);
         Task<bool> DeleteAsync(Guid id, Guid userId, CancellationToken cancellationToken = default);
     }
 }

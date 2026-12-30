@@ -233,6 +233,25 @@ namespace MeepleBoardApi.Controllers
             catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
         }
 
+        /// <summary>
+        /// Corrects who played and the result together, in one save. Creator only; whoever registered stays. Returns the
+        /// corrected match. 400 for an invalid result or scores; 409 for a player who cannot play with this company.
+        /// </summary>
+        [HttpPut("{id:guid}/players")]
+        [Authorize]
+        public async Task<ActionResult<MatchDto>> UpdatePlayers(Guid id, [FromBody] UpdateMatchPlayersDto dto, CancellationToken cancellationToken)
+        {
+            if (dto == null) return BadRequest(new { message = "Os dados são obrigatórios." });
+            try
+            {
+                return Ok(await _matchService.UpdatePlayersAsync(id, User.GetUserId(), dto, cancellationToken));
+            }
+            catch (UnauthorizedAccessException) { return Forbid(); }
+            catch (ArgumentException ex) { return BadRequest(new { message = this.Of(ex) }); }
+            catch (KeyNotFoundException ex) { return NotFound(new { message = this.Of(ex) }); }
+            catch (InvalidOperationException ex) { return Conflict(new { message = this.Of(ex) }); }
+        }
+
         [HttpDelete("{id:guid}")]
         [Authorize]
         public async Task<ActionResult> Delete(Guid id, CancellationToken cancellationToken)

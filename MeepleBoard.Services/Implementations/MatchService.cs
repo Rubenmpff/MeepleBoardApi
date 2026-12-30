@@ -120,6 +120,7 @@ namespace MeepleBoard.Services.Implementations
             var dto = _mapper.Map<MatchDto>(match);
             ApplyViewerExperience(dto, match.JournalEntries.FirstOrDefault(e => e.UserId == viewerId), match.JournalEntries.Count > 0, viewerId);
             await WithExpansionsAsync(new[] { dto }, cancellationToken);
+            dto.CampaignId = await _campaignRepository.GetCampaignIdForMatchAsync(match.Id, cancellationToken);
             return dto;
         }
 
@@ -667,6 +668,93 @@ namespace MeepleBoard.Services.Implementations
                 await _gameRepository.RecomputeMeepleBoardRatingAsync(match.GameId, cancellationToken);
             }
             return saved;
+        }
+
+        /// <summary>
+        /// Corrects who played and the result in one save. Whoever registered stays; a player added follows the same company
+        /// rules as registering (no block; in a session an accepted participant; in a campaign a member; otherwise a friend
+        /// of whoever registered). Players who stay need no new check. A removed player's diary entry is kept but stops
+        /// counting and is no longer readable by them (participants only); it comes back if they are added again.
+        /// Friend-ranking confirmations are invalidated by RankingRevisionInterceptor in the same save.
+        /// </summary>
+        public async Task<MatchDto> UpdatePlayersAsync(Guid matchId, Guid actorId, UpdateMatchPlayersDto dto, CancellationToken cancellationToken = default)
+        {
+            if (dto == null) throw new ArgumentNullException(nameof(dto));
+            var match = await _matchRepository.GetByIdAsync(matchId, cancellationToken) ?? throw new KeyNotFoundException("Partida não encontrada.");
+            RequireCreator(match, actorId);
+            var playerIds = (dto.PlayerIds ?? new List<Guid>()).Where(id => id != Guid.Empty).Distinct().ToList();
+            if (!playerIds.Contains(actorId)) throw new ArgumentException("Quem registou a partida continua a ser um dos jogadores.");
+            if (dto.Result == null) throw new ArgumentException("Indica o resultado da partida com os jogadores corrigidos.");
+            var outcomes = MatchOutcomeRules.Resolve(dto.GameMode, dto.Result, playerIds, dto.ResultPlayerIds,
+                dto.SharedVictoryAllowed == true, match.GameSessionId.HasValue);
+
+            var scores = new Dictionary<Guid, int?>();
+            foreach (var entry in dto.PlayerScores ?? new List<CreateMatchPlayerScoreDto>())
+            {
+                if (entry == null || !playerIds.Contains(entry.UserId))
+                    throw new ArgumentException("A pontuação deve pertencer a um dos jogadores da partida.");
+                if (!scores.TryAdd(entry.UserId, entry.Score))
+                    throw new ArgumentException("Não pode existir mais de uma pontuação para o mesmo participante.");
+            }
+            var scoresEnabled = dto.ScoresEnabled ?? scores.Values.Any(score => score.HasValue);
+            if (!scoresEnabled && scores.Values.Any(score => score.HasValue))
+                throw new ArgumentException("Uma partida sem pontuação não pode enviar valores.");
+            if (scoresEnabled && playerIds.Any(id => !scores.TryGetValue(id, out var score) || !score.HasValue))
+                throw new ArgumentException("Indica uma pontuação válida para todos os jogadores.");
+
+            var current = match.MatchPlayers.Select(p => p.UserId).ToHashSet();
+            var added = playerIds.Where(id => !current.Contains(id)).ToList();
+            var removed = match.MatchPlayers.Where(p => !playerIds.Contains(p.UserId)).ToList();
+            await MatchCompany.RequireNoBlockAsync(_community, playerIds, cancellationToken);
+            if (added.Count > 0)
+            {
+                if (match.GameSessionId is Guid sessionId)
+                {
+                    var accepted = (await _gameSessionPlayerRepository.GetBySessionIdAsync(sessionId))
+                        .Where(p => p.Status == GameSessionInviteStatus.Accepted).Select(p => p.UserId).ToHashSet();
+                    if (added.Any(id => !accepted.Contains(id)))
+                        throw new InvalidOperationException("Todos os jogadores têm de pertencer à sessão e ter aceite o convite.");
+                }
+                else
+                {
+                    var campaignId = await _campaignRepository.GetCampaignIdForMatchAsync(match.Id, cancellationToken);
+                    await MatchCompany.RequireOutsideSessionAsync(actorId, added.Append(actorId), campaignId, _friendships, _campaignRepository, cancellationToken);
+                }
+            }
+
+            foreach (var player in removed) _matchPlayerRepository.Remove(player);
+            var players = match.MatchPlayers.Where(p => playerIds.Contains(p.UserId)).ToList();
+            foreach (var id in added)
+            {
+                var player = new MatchPlayer(match.Id, id);
+                await _matchPlayerRepository.AddAsync(player, cancellationToken);
+                players.Add(player);
+            }
+            foreach (var player in players)
+            {
+                player.SetOutcome(outcomes[player.UserId]);
+                player.UpdateScore(scoresEnabled ? scores[player.UserId] : null);
+            }
+            match.SetExplicitResult(dto.GameMode!, dto.Result, dto.SharedVictoryAllowed == true, outcomes);
+            await _matchRepository.UpdateAsync(match, cancellationToken);
+            await _matchRepository.SaveChangesAsync(cancellationToken);
+            // Who counts for the game's MeepleBoard rating may have changed (a removed player's rating stops counting).
+            if (added.Count > 0 || removed.Count > 0)
+                await _gameRepository.RecomputeMeepleBoardRatingAsync(match.GameId, cancellationToken);
+
+            var saved = await _matchRepository.GetByIdAsync(match.Id, cancellationToken) ?? throw new KeyNotFoundException("Partida não encontrada.");
+            if (added.Count > 0)
+            {
+                try
+                {
+                    var tokens = new List<string>();
+                    foreach (var id in added)
+                        if ((await _userRepository.GetByIdAsync(id, cancellationToken))?.PushTokenFor(NotificationKind.MatchActivity) is string token) tokens.Add(token);
+                    if (tokens.Count > 0) await _notificationService.NotifyMatchCreatedAsync(saved.Id, saved.Game?.Name ?? "", tokens, cancellationToken);
+                }
+                catch { /* the correction stands */ }
+            }
+            return _mapper.Map<MatchDto>(saved);
         }
 
         /// <summary>

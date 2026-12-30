@@ -25,6 +25,8 @@ namespace MeepleBoard.Domain.Interfaces
         Task AddAsync(MatchPlayer matchPlayer, CancellationToken cancellationToken = default);
 
         Task DeleteAsync(MatchPlayer matchPlayer, CancellationToken cancellationToken = default);
+        /// <summary>Marks the player for removal; saved with the next SaveChanges of the same unit of work.</summary>
+        void Remove(MatchPlayer matchPlayer);
 
         Task<int> CommitAsync(CancellationToken cancellationToken = default);
     }

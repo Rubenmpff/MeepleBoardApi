@@ -107,6 +107,8 @@ namespace MeepleBoard.Infra.Data.Repositories
             await _context.MatchPlayers.AddAsync(matchPlayer, cancellationToken);
         }
 
+        public void Remove(MatchPlayer matchPlayer) => _context.MatchPlayers.Remove(matchPlayer);
+
         public async Task DeleteAsync(MatchPlayer matchPlayer, CancellationToken cancellationToken = default)
         {
             _context.MatchPlayers.Remove(matchPlayer);

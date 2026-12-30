@@ -70,6 +70,7 @@ namespace MeepleBoardApi.Controllers
         /// <response code="204">Jogador removido com sucesso.</response>
         /// <response code="400">ID inválido.</response>
         /// <response code="404">Jogador ou partida não encontrados.</response>
+        /// <response code="409">Quem registou a partida, ou uma remoção que deixaria o resultado inválido.</response>
         [HttpDelete("{matchId:guid}/players/{playerId:guid}")]
         public async Task<ActionResult> RemovePlayer(Guid matchId, Guid playerId, CancellationToken cancellationToken)
         {
@@ -88,6 +89,11 @@ namespace MeepleBoardApi.Controllers
             catch (KeyNotFoundException ex)
             {
                 return NotFound(this.Of(ex));
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Whoever registered, or a change that would leave the result invalid: refused with the reason (never 500).
+                return Conflict(this.Of(ex));
             }
         }
     }
