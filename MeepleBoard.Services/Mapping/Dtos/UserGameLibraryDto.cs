@@ -21,6 +21,16 @@ namespace MeepleBoard.Services.DTOs
         public bool IsExpansion { get; set; }
         public bool IsCooperative { get; set; }
         public bool SupportsSoloMode { get; set; }
+        /// <summary>BGG complexity (1–5); null when unknown.</summary>
+        public double? AverageWeight { get; set; }
+        /// <summary>BGG community player counts («Melhor com» / «Recomendado com», October rules); empty = no conclusion.</summary>
+        public List<string> BestPlayers { get; set; } = new();
+        public List<string> RecommendedPlayers { get; set; } = new();
+        /// <summary>Votes in BGG's player-count poll; null when the game has not been read from BGG since these data exist.</summary>
+        public int? PlayerPollVotes { get; set; }
+        /// <summary>BGG categories and mechanics, original English names.</summary>
+        public List<string> Categories { get; set; } = new();
+        public List<string> Mechanics { get; set; } = new();
 
         [Required(ErrorMessage = "O nome do jogo é obrigatório.")]
         [MaxLength(150, ErrorMessage = "O nome do jogo deve ter no máximo 150 caracteres.")]
@@ -85,6 +95,16 @@ namespace MeepleBoard.Services.DTOs
         public bool IsExpansion { get; set; }
         public bool IsCooperative { get; set; }
         public bool SupportsSoloMode { get; set; }
+        /// <summary>BGG complexity (1–5); null when unknown.</summary>
+        public double? AverageWeight { get; set; }
+        /// <summary>BGG community player counts («Melhor com» / «Recomendado com», October rules); empty = no conclusion.</summary>
+        public List<string> BestPlayers { get; set; } = new();
+        public List<string> RecommendedPlayers { get; set; } = new();
+        /// <summary>Votes in BGG's player-count poll; null when the game has not been read from BGG since these data exist.</summary>
+        public int? PlayerPollVotes { get; set; }
+        /// <summary>BGG categories and mechanics, original English names.</summary>
+        public List<string> Categories { get; set; } = new();
+        public List<string> Mechanics { get; set; } = new();
         public int TimesPlayed { get; set; }
         public DateTime? LastPlayedAt { get; set; }
 

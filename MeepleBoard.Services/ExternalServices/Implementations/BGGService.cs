@@ -1,4 +1,5 @@
-﻿using MeepleBoard.Services.DTOs;
+﻿using MeepleBoard.Domain.Entities;
+using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Mapping.Dtos;
 using Microsoft.Extensions.Caching.Memory;
@@ -1133,6 +1134,66 @@ public class BGGService : IBGGService
             .Trim();
     }
 
+    // ─── Comunidade BGG: votações e termos, do mesmo /thing ─────────────────────
+    // Formato confirmado na amostra de 2026-12-29 (Wingspan, Codenames, Ticket to Ride, Gloomhaven, Catan):
+    // <poll name="suggested_numplayers" totalvotes="…"><results numplayers="3|5+"><result value="Best|Recommended|Not Recommended" numvotes="…"/>.
+
+    private static int VotesOf(XElement result) =>
+        int.TryParse(result.Attribute("numvotes")?.Value, out var votes) && votes >= 0 ? votes : 0;
+
+    private static XElement? Poll(XElement item, string name) =>
+        item.Elements("poll").FirstOrDefault(p => p.Attribute("name")?.Value == name);
+
+    /// <summary>The community data of one /thing item (also used by the DeviceTests host to apply a saved sample).</summary>
+    public static (List<BggPlayerVote> Votes, int? Total, BggOtherPolls Other, BggLinks Links) ReadCommunity(XElement item)
+    {
+        var (votes, total) = ParsePlayerPoll(item);
+        return (votes, total, ParseOtherPolls(item), ParseLinks(item));
+    }
+
+    internal static (List<BggPlayerVote> Votes, int? Total) ParsePlayerPoll(XElement item)
+    {
+        var poll = Poll(item, "suggested_numplayers");
+        if (poll == null) return (new(), null);
+        var rows = poll.Elements("results")
+            .Select(r =>
+            {
+                var players = r.Attribute("numplayers")?.Value?.Trim();
+                if (string.IsNullOrEmpty(players)) return null;
+                int Count(string value) => r.Elements("result").Where(x => x.Attribute("value")?.Value == value).Select(VotesOf).FirstOrDefault();
+                return new BggPlayerVote(players, Count("Best"), Count("Recommended"), Count("Not Recommended"));
+            })
+            .OfType<BggPlayerVote>()
+            .ToList();
+        int? total = int.TryParse(poll.Attribute("totalvotes")?.Value, out var t) && t >= 0 ? t : null;
+        return (rows, total);
+    }
+
+    internal static BggOtherPolls ParseOtherPolls(XElement item)
+    {
+        List<BggPollAnswer> Answers(XElement? poll, string key) => poll?.Element("results")?.Elements("result")
+            .Select(r => new BggPollAnswer(r.Attribute(key)?.Value ?? "", VotesOf(r)))
+            .Where(a => a.Value.Length > 0)
+            .ToList() ?? new();
+        int Total(XElement? poll) => int.TryParse(poll?.Attribute("totalvotes")?.Value, out var t) && t >= 0 ? t : 0;
+        var age = Poll(item, "suggested_playerage");
+        var language = Poll(item, "language_dependence");
+        return new BggOtherPolls(Total(age), Answers(age, "value"), Total(language), Answers(language, "level"));
+    }
+
+    internal static BggLinks ParseLinks(XElement item)
+    {
+        List<BggTerm> Terms(string type) => item.Elements("link")
+            .Where(l => l.Attribute("type")?.Value == type && l.Attribute("inbound")?.Value != "true")
+            .Select(l => int.TryParse(l.Attribute("id")?.Value, out var id) && !string.IsNullOrWhiteSpace(l.Attribute("value")?.Value)
+                ? new BggTerm(id, l.Attribute("value")!.Value.Trim())
+                : null)
+            .OfType<BggTerm>()
+            .DistinctBy(t => t.Id)
+            .ToList();
+        return new BggLinks(Terms("boardgamecategory"), Terms("boardgamemechanic"), Terms("boardgamedesigner"), Terms("boardgamepublisher"));
+    }
+
     private GameDto? ParseGameItem(
         XElement item,
         string? gameId)
@@ -1323,6 +1384,10 @@ public class BGGService : IBGGService
                 return null;
             }
 
+            var links = ParseLinks(item);
+            var (playerVotes, playerPollVotes) = ParsePlayerPoll(item);
+            var (best, recommended) = BggPlayerPoll.Derive(playerVotes);
+
             return new GameDto
             {
                 Id = Guid.Empty,
@@ -1359,7 +1424,17 @@ public class BGGService : IBGGService
                             x => !string.IsNullOrWhiteSpace(x))
                         .Select(x => x!)
                         .Distinct()
-                        .ToList()
+                        .ToList(),
+
+                BggLinks = links,
+                BggOtherPolls = ParseOtherPolls(item),
+                PlayerVotes = playerVotes,
+                PlayerPollVotes = playerPollVotes,
+                BestPlayers = best,
+                RecommendedPlayers = recommended,
+                Mechanics = links.Mechanics.Select(t => t.Name).ToList(),
+                Designers = links.Designers.Select(t => t.Name).ToList(),
+                Publishers = links.Publishers.Select(t => t.Name).ToList()
             };
         }
         catch (Exception ex)

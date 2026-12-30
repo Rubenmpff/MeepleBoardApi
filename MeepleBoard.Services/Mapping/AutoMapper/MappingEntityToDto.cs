@@ -58,7 +58,13 @@ namespace MeepleBoard.Services.Mapping.AutoMapper
                 .ForMember(dest => dest.MaxPlayTime, opt => opt.MapFrom(src => src.Game != null ? src.Game.MaxPlayTime : null))
                 .ForMember(dest => dest.IsExpansion, opt => opt.MapFrom(src => src.Game != null && src.Game.IsExpansion))
                 .ForMember(dest => dest.IsCooperative, opt => opt.MapFrom(src => src.Game != null && src.Game.IsCooperative))
-                .ForMember(dest => dest.SupportsSoloMode, opt => opt.MapFrom(src => src.Game != null && src.Game.SupportsSoloMode));
+                .ForMember(dest => dest.SupportsSoloMode, opt => opt.MapFrom(src => src.Game != null && src.Game.SupportsSoloMode))
+                .ForMember(dest => dest.AverageWeight, opt => opt.MapFrom(src => src.Game != null ? src.Game.AverageWeight : null))
+                .ForMember(dest => dest.BestPlayers, opt => opt.MapFrom(src => src.Game != null ? src.Game.BggBestPlayerCounts : new List<string>()))
+                .ForMember(dest => dest.RecommendedPlayers, opt => opt.MapFrom(src => src.Game != null ? src.Game.BggRecommendedPlayerCounts : new List<string>()))
+                .ForMember(dest => dest.PlayerPollVotes, opt => opt.MapFrom(src => src.Game != null ? src.Game.BggPlayerPollVotes : null))
+                .ForMember(dest => dest.Categories, opt => opt.MapFrom(src => src.Game != null ? src.Game.BggLinks.Categories.Select(t => t.Name).ToList() : new List<string>()))
+                .ForMember(dest => dest.Mechanics, opt => opt.MapFrom(src => src.Game != null ? src.Game.BggLinks.Mechanics.Select(t => t.Name).ToList() : new List<string>()));
 
             // --- Game ---
             CreateMap<Game, GameDto>()
@@ -67,7 +73,17 @@ namespace MeepleBoard.Services.Mapping.AutoMapper
                 .ForMember(dest => dest.MinPlayers, opt => opt.MapFrom(src => src.MinPlayers))
                 .ForMember(dest => dest.MaxPlayers, opt => opt.MapFrom(src => src.MaxPlayers))
                 .ForMember(dest => dest.IsCooperative, opt => opt.MapFrom(src => src.IsCooperative))
-                .ForMember(dest => dest.SupportsSoloMode, opt => opt.MapFrom(src => src.SupportsSoloMode));
+                .ForMember(dest => dest.SupportsSoloMode, opt => opt.MapFrom(src => src.SupportsSoloMode))
+                .ForMember(dest => dest.Categories, opt => opt.MapFrom(src => src.BggLinks.Categories.Select(t => t.Name).ToList()))
+                .ForMember(dest => dest.Mechanics, opt => opt.MapFrom(src => src.BggLinks.Mechanics.Select(t => t.Name).ToList()))
+                .ForMember(dest => dest.Designers, opt => opt.MapFrom(src => src.BggLinks.Designers.Select(t => t.Name).ToList()))
+                .ForMember(dest => dest.Publishers, opt => opt.MapFrom(src => src.BggLinks.Publishers.Select(t => t.Name).ToList()))
+                .ForMember(dest => dest.PlayerVotes, opt => opt.MapFrom(src => src.BggPlayerVotes))
+                .ForMember(dest => dest.BestPlayers, opt => opt.MapFrom(src => src.BggBestPlayerCounts))
+                .ForMember(dest => dest.RecommendedPlayers, opt => opt.MapFrom(src => src.BggRecommendedPlayerCounts))
+                .ForMember(dest => dest.PlayerPollVotes, opt => opt.MapFrom(src => src.BggPlayerPollVotes))
+                .ForMember(dest => dest.BggLinks, opt => opt.Ignore())
+                .ForMember(dest => dest.BggOtherPolls, opt => opt.Ignore());
 
             // --- GameSessionPlayer ---
             CreateMap<GameSessionPlayer, GameSessionPlayerDto>()

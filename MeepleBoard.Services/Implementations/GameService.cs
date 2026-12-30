@@ -154,6 +154,8 @@ namespace MeepleBoard.Services.Implementations
             game.SetSupportsCampaign(
                 bggGame.SupportsCampaign);
 
+            ApplyBggCommunity(game, bggGame);
+
             game.SetAverageRating(
                 bggGame.AverageRating);
 
@@ -1760,6 +1762,8 @@ namespace MeepleBoard.Services.Implementations
             game.SetSupportsCampaign(
                 bgg.SupportsCampaign);
 
+            ApplyBggCommunity(game, bgg);
+
             game.UpdateBggStats(
                 bgg.Description,
                 bgg.ImageUrl,
@@ -1946,6 +1950,8 @@ namespace MeepleBoard.Services.Implementations
             existingGame.SetSupportsCampaign(
                 game.SupportsCampaign);
 
+            ApplyBggCommunity(existingGame, game);
+
             existingGame.SetBggRanking(
                 game.BggRanking);
 
@@ -1968,5 +1974,16 @@ namespace MeepleBoard.Services.Implementations
 
             return true;
         }
+
+        /// <summary>
+        /// Votes, categories, mechanics, designers and publishers come in the same /thing reading (no extra request).
+        /// Only a DTO read from BGG's XML carries them (<see cref="GameDto.BggLinks"/> set); anything else keeps what is stored.
+        /// </summary>
+        private static void ApplyBggCommunity(Game target, GameDto bgg)
+        {
+            if (bgg.BggLinks == null) return;
+            target.SetBggCommunity(bgg.PlayerVotes, bgg.PlayerPollVotes, bgg.BggOtherPolls, bgg.BggLinks);
+        }
+
     }
 }

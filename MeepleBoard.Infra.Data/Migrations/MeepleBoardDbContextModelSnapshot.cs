@@ -630,8 +630,28 @@ namespace MeepleBoard.Infra.Data.Migrations
                     b.Property<Guid?>("BaseGameId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("BggBestPlayers")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("BggLinksJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("BggOtherPollsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("BggPlayerPollVotes")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BggPlayerVotesJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<int?>("BggRanking")
                         .HasColumnType("int");
+
+                    b.Property<string>("BggRecommendedPlayers")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
