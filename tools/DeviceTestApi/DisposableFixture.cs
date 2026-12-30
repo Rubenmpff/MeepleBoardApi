@@ -256,6 +256,37 @@ public static class DisposableFixture {
                 timed = new[] { new { id = shortGame.Id, name = shortGame.Name, minPlayTime = shortGame.MinPlayTime, maxPlayTime = shortGame.MaxPlayTime }, new { id = longGame.Id, name = longGame.Name, minPlayTime = longGame.MinPlayTime, maxPlayTime = longGame.MaxPlayTime } } });
         });
 
+        // Phases 3–4: the games of the newest local BGG sample (.device-tests/bgg-sample-*.xml), imported by the API's own
+        // import (GameService.ImportByBggIdAsync) with BGG answered by the sample: nothing is asked to BGG. A game that
+        // already exists (Wingspan) is reused as it is; a new one is marked for this author and removed with the run.
+        group.MapPost("/bgg-sample-games", async (MatchRecordsPeople r, IServiceProvider services, MeepleBoardDbContext db) => {
+            if ((await Read()).All(p => p.Id != r.Author)) return Results.BadRequest(new { message = "Only disposable people." });
+            var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../.device-tests"));
+            var sample = Directory.Exists(dir) ? Directory.GetFiles(dir, "bgg-sample-*.xml").OrderByDescending(f => f).FirstOrDefault() : null;
+            if (sample == null) return Results.NotFound(new { message = "No BGG sample in .device-tests." });
+            var doc = System.Xml.Linq.XDocument.Load(sample);
+            using var http = new HttpClient(new SampleHandler(doc)) { BaseAddress = new Uri("https://bgg-sample.invalid/xmlapi2/") };
+            var bgg = new BGGService(http, Microsoft.Extensions.Logging.Abstractions.NullLogger<BGGService>.Instance,
+                new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            using var scope = services.CreateScope();
+            var import = ActivatorUtilities.CreateInstance<MeepleBoard.Services.Implementations.GameService>(scope.ServiceProvider, (MeepleBoard.Services.Interfaces.IBGGService)bgg);
+            var marker = MatchRecordsPrefix + r.Author.ToString("D");
+            var games = new List<object>();
+            foreach (var item in doc.Root!.Elements("item")) {
+                var bggId = int.Parse(item.Attribute("id")!.Value);
+                var existed = await db.Games.AnyAsync(g => g.BGGId == bggId);
+                var dto = await import.ImportByBggIdAsync(bggId);
+                if (dto == null) continue;
+                if (!existed) {
+                    var game = await db.Games.SingleAsync(g => g.Id == dto.Id);
+                    db.Entry(game).Property(nameof(Game.Description)).CurrentValue = marker;
+                }
+                games.Add(new { id = dto.Id, bggId, name = dto.Name, created = !existed });
+            }
+            await db.SaveChangesAsync();
+            return Results.Ok(new { sample = Path.GetFileName(sample), games });
+        });
+
         // FILT-TOTAL01: disposable catalogue rows for the search total. Reserved BggIds (980000000+, far above BGG's), a
         // unique name prefix per run, word tokens like the real index; leftovers of an interrupted run are removed first.
         group.MapPost("/catalog-search", async (MatchRecordsPeople r, MeepleBoardDbContext db) => {
@@ -378,4 +409,17 @@ public static class DisposableFixture {
 
     static void Set(object target, string property, object? value) =>
         target.GetType().GetProperty(property, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(target, value);
+}
+
+/// <summary>Answers /thing like BGG, from a saved sample: only the items asked for.</summary>
+sealed class SampleHandler(System.Xml.Linq.XDocument sample) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query);
+        var ids = (query["id"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+        var items = sample.Root!.Elements("item").Where(i => ids.Contains(i.Attribute("id")?.Value ?? ""));
+        var xml = new System.Xml.Linq.XElement("items", items).ToString();
+        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(xml) });
+    }
 }

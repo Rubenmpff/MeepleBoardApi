@@ -297,6 +297,28 @@ public static class DeviceDatabase {
         await db.SaveChangesAsync();
         await SeedGameFriends(db, users, accounts, file);
         await SeedWingspanSheetAndExpansions(db, accounts);
+        await SeedBggCommunityFromSample(db);
+    }
+
+    // Phase 3: the BGG community data (player-count votes, categories, mechanics, designers, publishers) of the games
+    // in the newest local sample (.device-tests/bgg-sample-*.xml, fetched with fetch-bgg-sample.sh; not versioned),
+    // read by the API's own reader and applied to the test games with the same BGG id. No request to BGG here;
+    // without a sample nothing changes (the game page then shows no community block, as for a game not read yet).
+    static async Task SeedBggCommunityFromSample(MeepleBoardDbContext db) {
+        var dir = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".device-tests");
+        var sample = Directory.Exists(dir) ? Directory.GetFiles(dir, "bgg-sample-*.xml").OrderByDescending(f => f).FirstOrDefault() : null;
+        if (sample == null) { Console.WriteLine("BGG sample: none in .device-tests (community data left as is)."); return; }
+        var applied = new List<string>();
+        foreach (var item in System.Xml.Linq.XDocument.Load(sample).Root!.Elements("item")) {
+            if (!int.TryParse(item.Attribute("id")?.Value, out var bggId)) continue;
+            var game = await db.Games.SingleOrDefaultAsync(g => g.BGGId == bggId);
+            if (game == null) continue;
+            var (votes, total, other, links) = global::BGGService.ReadCommunity(item);
+            game.SetBggCommunity(votes, total, other, links);
+            applied.Add($"{game.Name} (melhor com {game.BggBestPlayers}; recomendado com {game.BggRecommendedPlayers})");
+        }
+        await db.SaveChangesAsync();
+        Console.WriteLine($"BGG sample {Path.GetFileName(sample)}: {(applied.Count == 0 ? "no matching test game" : string.Join("; ", applied))}.");
     }
 
     // Game page facts and expansions for Wingspan, reset on every start.
