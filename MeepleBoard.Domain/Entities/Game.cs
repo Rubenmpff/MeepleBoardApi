@@ -277,6 +277,8 @@ namespace MeepleBoard.Domain.Entities
             }
         }
 
+        // A null argument keeps the stored value: the catalogue import and the cover job pass only what they read.
+        // Clearing the ranking or the player counts is done by SetBggRanking and SetPlayerCount (the daily sync).
         public void UpdateBggStats(
             string? description,
             string? imageUrl,
@@ -303,13 +305,13 @@ namespace MeepleBoard.Domain.Entities
                 updated = true;
             }
 
-            if (BggRanking != bggRanking)
+            if (bggRanking.HasValue && BggRanking != bggRanking)
             {
                 BggRanking = bggRanking;
                 updated = true;
             }
 
-            if (AverageRating != averageRating)
+            if (averageRating.HasValue && AverageRating != averageRating)
             {
                 AverageRating = averageRating;
                 updated = true;
@@ -321,21 +323,18 @@ namespace MeepleBoard.Domain.Entities
                 updated = true;
             }
 
-            if (YearPublished != yearPublished)
+            if (yearPublished.HasValue && YearPublished != yearPublished)
             {
                 YearPublished = yearPublished;
                 updated = true;
             }
 
-            if (MinPlayers != minPlayers)
+            var newMin = minPlayers ?? MinPlayers;
+            var newMax = maxPlayers ?? MaxPlayers;
+            if ((MinPlayers != newMin || MaxPlayers != newMax) && !(newMin > newMax))
             {
-                MinPlayers = minPlayers;
-                updated = true;
-            }
-
-            if (MaxPlayers != maxPlayers)
-            {
-                MaxPlayers = maxPlayers;
+                MinPlayers = newMin;
+                MaxPlayers = newMax;
                 updated = true;
             }
 
