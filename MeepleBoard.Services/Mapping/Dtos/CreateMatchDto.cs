@@ -86,6 +86,9 @@ namespace MeepleBoard.Services.Mapping.Dtos
         /// <summary>Expansions of this game used in the match (EXP01). Absent or empty: none indicated.</summary>
         public List<Guid>? ExpansionIds { get; init; }
 
+        /// <summary>Expansions not imported yet, by BGG id (listed by BGG for this game); imported when the match is saved.</summary>
+        public List<int>? ExpansionBggIds { get; init; }
+
         /// <summary>Notas livres sobre a partida.</summary>
         [MaxLength(2000)]
         public string? Notes { get; init; }

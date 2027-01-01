@@ -32,6 +32,8 @@ namespace MeepleBoard.Services.Implementations
             TimeSpan.FromMinutes(10);
 
         private readonly BggSearchFallback _bggSearchFallback;
+        private readonly BggGameDetails _bggGameDetails;
+        private readonly BggExpansionLinks _bggExpansionLinks;
 
         public GameService(
             IGameRepository gameRepository,
@@ -41,9 +43,13 @@ namespace MeepleBoard.Services.Implementations
             IMemoryCache cache,
             IMapper mapper,
             ILogger<GameService> logger,
-            BggSearchFallback bggSearchFallback)
+            BggSearchFallback bggSearchFallback,
+            BggGameDetails bggGameDetails,
+            BggExpansionLinks bggExpansionLinks)
         {
             _bggSearchFallback = bggSearchFallback;
+            _bggGameDetails = bggGameDetails;
+            _bggExpansionLinks = bggExpansionLinks;
             _gameRepository =
                 gameRepository ??
                 throw new ArgumentNullException(
@@ -147,6 +153,8 @@ namespace MeepleBoard.Services.Implementations
 
             game.SetSupportsCampaign(
                 bggGame.SupportsCampaign);
+
+            ApplyBggCommunity(game, bggGame);
 
             game.SetAverageRating(
                 bggGame.AverageRating);
@@ -504,39 +512,33 @@ namespace MeepleBoard.Services.Implementations
             int? playerCount = null,
             double? minBggRating = null,
             string sort = "relevance",
+            CancellationToken ct = default) =>
+            (await CountSuggestionsWithMetaAsync(query, isExpansion, playerCount, minBggRating, sort, ct)).Total;
+
+        public async Task<SuggestionCount> CountSuggestionsWithMetaAsync(
+            string query,
+            bool? isExpansion = null,
+            int? playerCount = null,
+            double? minBggRating = null,
+            string sort = "relevance",
             CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(query)) return 0;
+            if (string.IsNullOrWhiteSpace(query)) return new SuggestionCount(0, SuggestionSearchMeta.None);
             var normalizedQuery = NormalizeSearchText(query);
-            if (string.IsNullOrWhiteSpace(normalizedQuery)) return 0;
+            if (string.IsNullOrWhiteSpace(normalizedQuery)) return new SuggestionCount(0, SuggestionSearchMeta.None);
             var safePlayerCount = NormalizePlayerCountFilter(playerCount);
             var safeMinBggRating = NormalizeMinimumBggRatingFilter(minBggRating);
-            // One character searches only local games (the same pool, filters and relevance cut as the pages); longer ones the catalog.
+            var normalizedSort = NormalizeSearchSort(sort);
+            // One character searches only local games (the same pool, filters and relevance cut as the pages); longer ones
+            // the same plan as the pages: the catalogue, then local games and live BGG results it does not have.
             if (normalizedQuery.Length < 2)
             {
                 var local = await SearchLocalGamesAsync(query.Trim(), isExpansion, 0, 100, ct);
-                return FilterSortAndPageLocalSuggestions(local.Where(g => g.BGGId.HasValue).Select(MapLocalGameToSuggestion),
-                    normalizedQuery, 0, 100, isExpansion, safePlayerCount, safeMinBggRating, NormalizeSearchSort(sort)).Count;
+                return new SuggestionCount(FilterSortAndPageLocalSuggestions(local.Where(g => g.BGGId.HasValue).Select(MapLocalGameToSuggestion),
+                    normalizedQuery, 0, 100, isExpansion, safePlayerCount, safeMinBggRating, normalizedSort).Count, SuggestionSearchMeta.None);
             }
-            var catalogCount = await _gameSearchCatalogService.CountAsync(query.Trim(), isExpansion, safePlayerCount, safeMinBggRating, ct);
-            if (catalogCount > 0) return catalogCount;
-            var fallbackPool = await BggFallbackPoolAsync(normalizedQuery, query.Trim(), ct);
-            return fallbackPool is null
-                ? 0
-                : FilterSortAndPageLocalSuggestions(fallbackPool, normalizedQuery, 0, int.MaxValue, isExpansion, safePlayerCount,
-                    safeMinBggRating, NormalizeSearchSort(sort)).Count;
-        }
-
-        /// <summary>
-        /// BGG's games for a query the local catalogue does not know at all (no text match, whatever the filters), or null.
-        /// Shared, cached and rate-limited by <see cref="BggSearchFallback"/>; it never imports anything.
-        /// </summary>
-        private async Task<IReadOnlyList<GameSuggestionDto>?> BggFallbackPoolAsync(string normalizedQuery, string query, CancellationToken ct)
-        {
-            if (!_bggSearchFallback.Applies(normalizedQuery)) return null;
-            if (await _gameSearchCatalogService.CountAsync(query, null, null, null, ct) > 0) return null;
-            var fallback = await _bggSearchFallback.GetAsync(normalizedQuery, query, ct);
-            return fallback.Available ? fallback.Pool : null;
+            var plan = await SearchPlanAsync(normalizedQuery, query.Trim(), isExpansion, safePlayerCount, safeMinBggRating, normalizedSort, ct);
+            return new SuggestionCount(plan.CatalogCount + plan.Extras.Count, plan.Meta);
         }
 
         /// <summary>Shows the local game (its id, cover, MeepleBoard data) in place of a suggestion that already exists locally.</summary>
@@ -570,130 +572,90 @@ namespace MeepleBoard.Services.Implementations
         }
 
 
+        /// <summary>Expansions of a base game: the same list as the match registration (local, then BGG's links), cached and rate-limited.</summary>
         public async Task<List<GameSuggestionDto>> GetExpansionSuggestionsForBaseAsync(
             Guid baseGameId,
-            CancellationToken cancellationToken = default)
-        {
-            var baseGame =
-                await _gameRepository.GetByIdAsync(
-                    baseGameId,
-                    cancellationToken);
+            CancellationToken cancellationToken = default) =>
+            (await GetMatchExpansionOptionsAsync(baseGameId, cancellationToken)).Expansions;
 
-            if (baseGame == null)
-            {
-                throw new KeyNotFoundException(
-                    "Jogo base não encontrado.");
-            }
+        public async Task<List<GameSuggestionDto>> GetMatchExpansionsAsync(Guid baseGameId, CancellationToken cancellationToken = default) =>
+            (await GetMatchExpansionOptionsAsync(baseGameId, cancellationToken)).Expansions;
 
-            var localExpansions =
-                await _gameRepository
-                    .GetExpansionsForBaseGameAsync(
-                        baseGameId,
-                        cancellationToken);
-
-            var suggestions =
-                localExpansions
-                    .Where(g =>
-                        g.BGGId.HasValue)
-                    .Select(g =>
-                        new GameSuggestionDto
-                        {
-                            Id =
-                                g.Id.ToString(),
-
-                            BggId =
-                                g.BGGId!.Value,
-
-                            Name =
-                                g.Name,
-
-                            YearPublished =
-                                g.YearPublished,
-
-                            ImageUrl =
-                                g.ImageUrl,
-
-                            IsExpansion =
-                                true,
-
-                            MinPlayers =
-                                g.MinPlayers,
-
-                            MaxPlayers =
-                                g.MaxPlayers,
-
-                            SupportsSoloMode =
-                                g.SupportsSoloMode,
-
-                            IsCooperative =
-                                g.IsCooperative,
-
-                            SupportsCampaign =
-                                g.SupportsCampaign,
-
-                            AverageRating =
-                                g.AverageRating,
-
-                            MeepleBoardScore =
-                                g.MeepleBoardScore,
-
-                            RatingsCount =
-                                g.UsersRatedCount
-                        })
-                    .ToList();
-
-            if (baseGame.BGGId.HasValue)
-            {
-                try
-                {
-                    var bggSuggestions =
-                        await _bggService
-                            .SearchGameSuggestionsAsync(
-                                baseGame.Name,
-                                offset: 0,
-                                limit: 10,
-                                cancellationToken);
-
-                    var bggExpansions =
-                        bggSuggestions
-                            .Where(b =>
-                                b.IsExpansion &&
-                                !suggestions.Any(s =>
-                                    s.BggId ==
-                                    b.BggId))
-                            .Take(
-                                Math.Max(
-                                    0,
-                                    10 - suggestions.Count))
-                            .ToList();
-
-                    suggestions.AddRange(
-                        bggExpansions);
-
-                }
-                catch (HttpRequestException ex)
-                {
-                    _logger.LogWarning(
-                        ex,
-                        "⚠️ Não foi possível buscar expansões no BGG.");
-                }
-            }
-
-            return suggestions;
-        }
-
-
-        public async Task<List<GameSuggestionDto>> GetMatchExpansionsAsync(Guid baseGameId, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// The expansions that can be indicated in a match of this game (EXP01): the local ones compatible with it, plus
+        /// the ones BGG links to it that are not imported yet (id null; imported when the match is saved). BGG is asked
+        /// only for signed-in people and cached; when it is not reached, the local ones still come, with External saying so.
+        /// </summary>
+        public async Task<MatchExpansionOptions> GetMatchExpansionOptionsAsync(Guid baseGameId, CancellationToken cancellationToken = default)
         {
             var baseGame = await _gameRepository.GetByIdAsync(baseGameId, cancellationToken)
                 ?? throw new KeyNotFoundException("Jogo base não encontrado.");
-            var linked = await _gameRepository.GetExpansionsForBaseGameAsync(baseGameId, cancellationToken);
+            if (baseGame.IsExpansion) return new MatchExpansionOptions([], BggReach.Off);
+
+            var local = await _gameRepository.GetExpansionsForBaseGameAsync(baseGameId, cancellationToken);
             if (baseGame.BGGId is int bggId)
-                linked.AddRange(await _gameRepository.GetExpansionsWithBaseGameBggIdAsync(bggId, cancellationToken));
-            return linked.Where(g => g.IsExpansionOf(baseGame)).DistinctBy(g => g.Id)
-                .OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase)
-                .Select(MapLocalGameToSuggestion).ToList();
+                local.AddRange(await _gameRepository.GetExpansionsWithBaseGameBggIdAsync(bggId, cancellationToken));
+            var compatible = local.Where(g => g.IsExpansionOf(baseGame)).DistinctBy(g => g.Id).ToList();
+
+            var links = baseGame.BGGId is int baseBggId
+                ? await _bggExpansionLinks.GetAsync(baseBggId, cancellationToken)
+                : new BggExpansionList(BggReach.Off, []);
+            // An expansion of several base games is imported under one of them: BGG's links make it compatible here too.
+            var known = compatible.Where(g => g.BGGId.HasValue).Select(g => g.BGGId!.Value).ToHashSet();
+            var linkedLocal = await _gameRepository.GetByBggIdsAsync(
+                links.Expansions.Where(l => !known.Contains(l.BggId)).Select(l => l.BggId).ToList(), cancellationToken);
+            compatible.AddRange(linkedLocal.Where(g => g.Id != baseGame.Id));
+            known.UnionWith(linkedLocal.Where(g => g.BGGId.HasValue).Select(g => g.BGGId!.Value));
+
+            var options = compatible.Select(MapLocalGameToSuggestion)
+                .Concat(links.Expansions.Where(l => !known.Contains(l.BggId)).Select(l => { var copy = l.Copy(); copy.Id = null; return copy; }))
+                .DistinctBy(e => e.BggId > 0 ? $"bgg:{e.BggId}" : e.Id)
+                .OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            return new MatchExpansionOptions(options, links.Reach);
         }
+
+        /// <summary>
+        /// Local ids of the expansions chosen for a match of this game: the ones given by id, and the ones given by BGG id
+        /// (imported now if needed, before any database write of the match). Each must be compatible: linked to the game
+        /// locally, or listed by BGG among its expansions. Throws <see cref="ArgumentException"/> otherwise.
+        /// </summary>
+        public async Task<List<Guid>> ResolveMatchExpansionsAsync(Game baseGame, IReadOnlyCollection<Guid>? ids, IReadOnlyCollection<int>? bggIds, CancellationToken cancellationToken = default)
+        {
+            var result = (ids ?? []).ToList();
+            var requested = (bggIds ?? []).Where(id => id > 0).Distinct().ToList();
+            if (requested.Count == 0) return result;
+            if (requested.Count + result.Count > MatchExpansion.MaxPerMatch)
+                throw new ArgumentException($"Uma partida pode indicar até {MatchExpansion.MaxPerMatch} expansões.");
+            if (baseGame.BGGId is not int baseBggId) throw new ArgumentException("Este jogo não tem expansões do BoardGameGeek.");
+
+            var links = await _bggExpansionLinks.GetAsync(baseBggId, cancellationToken, requireSignedIn: false);
+            var existing = (await _gameRepository.GetByBggIdsAsync(requested, cancellationToken))
+                .Where(g => g.BGGId.HasValue).GroupBy(g => g.BGGId!.Value).ToDictionary(g => g.Key, g => g.First());
+            foreach (var bggId in requested)
+            {
+                var listed = links.Expansions.Any(l => l.BggId == bggId);
+                if (!existing.TryGetValue(bggId, out var game))
+                {
+                    if (!listed)
+                        throw new ArgumentException(links.Reach == BggReach.Ok
+                            ? "A expansão indicada não é deste jogo."
+                            : "Não foi possível confirmar a expansão no BoardGameGeek. Tenta de novo daqui a pouco.");
+                    var imported = await ImportByBggIdAsync(bggId, cancellationToken)
+                        ?? throw new ArgumentException("Não foi possível importar a expansão do BoardGameGeek. Tenta de novo daqui a pouco.");
+                    game = await _gameRepository.GetByIdAsync(imported.Id, cancellationToken)
+                        ?? throw new ArgumentException("Expansão não encontrada.");
+                }
+                if (!game.IsExpansionOf(baseGame) && !listed) throw new ArgumentException($"«{game.Name}» não é uma expansão de «{baseGame.Name}».");
+                result.Add(game.Id);
+            }
+            return result;
+        }
+
+        /// <summary>Whether BGG lists this game among the expansions of the base game (cached; false when BGG is not reached).</summary>
+        public async Task<bool> IsListedExpansionAsync(Game baseGame, Game expansion, CancellationToken cancellationToken = default) =>
+            baseGame.BGGId is int baseBggId && expansion.BGGId is int bggId
+            && (await _bggExpansionLinks.GetAsync(baseBggId, cancellationToken, requireSignedIn: false)).Expansions.Any(l => l.BggId == bggId);
 
         public async Task<List<GameSuggestionDto>> SearchBaseGameSuggestionsAsync(
             string query,
@@ -770,7 +732,7 @@ namespace MeepleBoard.Services.Implementations
         }
 
 
-        private async Task<List<GameSuggestionDto>> SearchSuggestionsCoreAsync(
+        public async Task<SuggestionPage> SearchSuggestionPageAsync(
             string query,
             int offset,
             int limit,
@@ -782,7 +744,7 @@ namespace MeepleBoard.Services.Implementations
         {
             if (string.IsNullOrWhiteSpace(query))
             {
-                return new List<GameSuggestionDto>();
+                return SuggestionPage.Empty;
             }
 
             var normalizedQuery =
@@ -790,7 +752,7 @@ namespace MeepleBoard.Services.Implementations
 
             if (string.IsNullOrWhiteSpace(normalizedQuery))
             {
-                return new List<GameSuggestionDto>();
+                return SuggestionPage.Empty;
             }
 
             var trimmedQuery =
@@ -858,125 +820,124 @@ namespace MeepleBoard.Services.Implementations
                     localOnly.Count,
                     localResult.Count);
 
-                return localResult;
+                return new SuggestionPage(localResult, SuggestionSearchMeta.None);
             }
 
             /*
-             * Dois ou mais caracteres:
-             *
-             * GameSearchCatalog é a fonte autoritativa para:
-             * - correspondência textual;
-             * - filtros;
-             * - ordenação;
-             * - paginação.
-             *
-             * Isto é essencial para infinite scroll: a página 2/3/4 tem de
-             * continuar a mesma ordenação sobre o conjunto completo, e não
-             * sobre um pequeno pool escolhido pelo GameService.
+             * Dois ou mais caracteres: o catálogo primeiro (ordem, filtros e páginas em SQL), depois o que ele não tem —
+             * jogos locais e resultados do BGG em tempo real — juntos por BGG id, sem repetições, com os mesmos filtros
+             * e a mesma ordem (SearchPlanAsync). O total (CountSuggestionsAsync) usa exatamente o mesmo plano.
              */
-            var catalogResults =
-                await _gameSearchCatalogService.SearchAsync(
+            var plan = await SearchPlanAsync(normalizedQuery, trimmedQuery, isExpansion, safePlayerCount, safeMinBggRating, normalizedSort, cancellationToken);
+            var result = new List<GameSuggestionDto>(safeLimit);
+            if (safeOffset < plan.CatalogCount)
+            {
+                var catalogResults = await _gameSearchCatalogService.SearchAsync(
                     trimmedQuery,
                     offset: safeOffset,
-                    limit: safeLimit,
+                    limit: Math.Min(safeLimit, plan.CatalogCount - safeOffset),
                     isExpansion: isExpansion,
                     playerCount: safePlayerCount,
                     minBggRating: safeMinBggRating,
                     sort: normalizedSort,
                     cancellationToken: cancellationToken);
-
-            if (catalogResults.Count == 0)
+                // Capas em falta: só uma tarefa Hangfire (fila bgg-catalog); a resposta nunca espera pelo BGG.
+                ScheduleMissingCatalogEnrichment(catalogResults);
+                result.AddRange(await OverlayLocalGamesAsync(catalogResults, trimmedQuery, isExpansion, cancellationToken));
+            }
+            if (result.Count < safeLimit)
             {
-                var fallbackPool = await BggFallbackPoolAsync(normalizedQuery, trimmedQuery, cancellationToken);
-                if (fallbackPool is not null)
-                {
-                    // Same filters, order and pages as the catalogue; the total uses the same pool (CountSuggestionsAsync).
-                    var fallbackPage = FilterSortAndPageLocalSuggestions(fallbackPool, normalizedQuery, safeOffset, safeLimit,
-                        isExpansion, safePlayerCount, safeMinBggRating, normalizedSort);
-                    var fallbackResult = await OverlayLocalGamesAsync(fallbackPage, trimmedQuery, isExpansion, cancellationToken);
-                    _logger.LogInformation(
-                        "🔎 SearchSuggestions '{Query}': catálogo sem o jogo; fallback BGG {PoolCount} -> {ResultCount} resultados.",
-                        query, fallbackPool.Count, fallbackResult.Count);
-                    return fallbackResult;
-                }
-
-                _logger.LogInformation(
-                    "🔎 SearchSuggestions '{Query}': 0 resultados no catálogo.",
-                    query);
-
-                return new List<GameSuggestionDto>();
+                var extrasOffset = Math.Max(0, safeOffset - plan.CatalogCount);
+                result.AddRange(await WithBggDetailsAsync(plan.Extras.Skip(extrasOffset).Take(safeLimit - result.Count).ToList(), cancellationToken));
             }
 
-            /*
-             * ENRIQUECIMENTO LAZY DAS CAPAS
-             *
-             * A resposta da pesquisa continua totalmente baseada em dados locais.
-             * Não aguardamos qualquer chamada ao BGG.
-             *
-             * Se alguns resultados do catálogo ainda não tiverem imagem,
-             * apenas colocamos os respetivos BGG IDs numa tarefa Hangfire.
-             * O job corre depois, na queue bgg-catalog, e atualiza exclusivamente
-             * GameSearchCatalog.
-             *
-             * A cache evita criar jobs repetidos para o mesmo jogo enquanto
-             * o utilizador escreve várias variantes da mesma pesquisa.
-             */
-            ScheduleMissingCatalogEnrichment(
-                catalogResults);
-
-            /*
-             * Tentamos sobrepor a versão local quando ela já existe.
-             *
-             * Isto não altera a ordem nem a paginação calculadas pelo catálogo.
-             * Serve apenas para devolver dados locais mais ricos:
-             * - Id GUID;
-             * - MeepleBoardScore;
-             * - imagem/detalhes já enriquecidos.
-             *
-             * A pesquisa local é apenas uma otimização de enriquecimento.
-             * Se um Game local não aparecer neste pequeno conjunto, o frontend
-             * continua seguro: ao abrir/importar por BGG ID, o backend encontra
-             * a entidade existente em vez de criar um duplicado.
-             */
-            var localOverlayPool =
-                await SearchLocalGamesAsync(
-                    trimmedQuery,
-                    isExpansion,
-                    0,
-                    100,
-                    cancellationToken);
-
-            var localByBggId =
-                localOverlayPool
-                    .Where(g => g.BGGId.HasValue)
-                    .GroupBy(g => g.BGGId!.Value)
-                    .ToDictionary(
-                        group => group.Key,
-                        group => MapLocalGameToSuggestion(
-                            group.First()));
-
-            var result =
-                catalogResults
-                    .Select(catalogGame =>
-                        localByBggId.TryGetValue(
-                            catalogGame.BggId,
-                            out var localGame)
-                            ? localGame
-                            : catalogGame)
-                    .ToList();
-
             _logger.LogInformation(
-                "🔎 SearchSuggestions '{Query}': catálogo={CatalogCount}, overlays locais={LocalOverlayCount}, resultado={ResultCount}, sort={Sort}, jogadores={PlayerCount}, ratingMin={MinRating}, expansão={IsExpansion}.",
-                query,
-                catalogResults.Count,
-                result.Count(x => HasLocalId(x) == 1),
-                result.Count,
-                normalizedSort,
-                safePlayerCount,
-                safeMinBggRating,
-                isExpansion);
+                "🔎 SearchSuggestions '{Query}': catálogo={CatalogCount}, extra={ExtraCount} (BGG {Reach}), página={ResultCount}, sort={Sort}, jogadores={PlayerCount}, ratingMin={MinRating}, expansão={IsExpansion}.",
+                query, plan.CatalogCount, plan.Extras.Count, plan.Meta.External, result.Count, normalizedSort, safePlayerCount, safeMinBggRating, isExpansion);
+            return new SuggestionPage(result, plan.Meta);
+        }
 
-            return result;
+        private async Task<List<GameSuggestionDto>> SearchSuggestionsCoreAsync(
+            string query, int offset, int limit, bool? isExpansion, int? playerCount, double? minBggRating, string sort,
+            CancellationToken cancellationToken) =>
+            (await SearchSuggestionPageAsync(query, offset, limit, isExpansion, playerCount, minBggRating, sort, cancellationToken)).Items;
+
+        private sealed record SearchPlan(int CatalogCount, IReadOnlyList<GameSuggestionDto> Extras, SuggestionSearchMeta Meta);
+        private sealed record SearchExtras(IReadOnlyList<GameSuggestionDto> Items, SuggestionSearchMeta Meta);
+
+        /// <summary>
+        /// What a search of two or more letters shows, in order: the catalogue's matches, then the extras — local games
+        /// the catalogue lacks and the live BGG results it lacks (signed-in people, three or more letters), merged by BGG id
+        /// (the local game wins). Filters BGG's /search cannot answer (players, rating) are never guessed: those BGG games
+        /// are left out and counted in the meta; a sort by popularity or rating puts the BGG games it cannot rank last,
+        /// also counted. The extras are cached for two minutes per query, filters, sort and BGG reach.
+        /// </summary>
+        private async Task<SearchPlan> SearchPlanAsync(
+            string normalizedQuery, string query, bool? isExpansion, int? playerCount, double? minBggRating, string sort,
+            CancellationToken cancellationToken)
+        {
+            var catalogCount = await _gameSearchCatalogService.CountAsync(query, isExpansion, playerCount, minBggRating, cancellationToken);
+            var bgg = await _bggSearchFallback.GetAsync(normalizedQuery, query, cancellationToken);
+            var key = $"search-extras:{normalizedQuery}|{isExpansion}|{playerCount}|{minBggRating}|{sort}|{bgg.Reach}";
+            if (_cache.TryGetValue(key, out SearchExtras? cached) && cached is not null)
+                return new SearchPlan(catalogCount, cached.Items, cached.Meta);
+
+            var local = (await SearchLocalGamesAsync(query, isExpansion, 0, 100, cancellationToken))
+                .Where(g => g.BGGId.HasValue).Select(MapLocalGameToSuggestion).ToList();
+            var localIds = local.Select(g => g.BggId).ToHashSet();
+            var external = bgg.Pool.Where(g => !localIds.Contains(g.BggId) && (isExpansion == null || g.IsExpansion == isExpansion.Value)).ToList();
+            // Only the catalogue's own matches for this text are dropped: a game it has under another name still shows.
+            var inCatalog = catalogCount == 0 && !await CatalogKnowsAnyAsync(query, cancellationToken)
+                ? []
+                : await _gameSearchCatalogService.GetMatchingBggIdsAsync(query, cancellationToken);
+            local.RemoveAll(g => inCatalog.Contains(g.BggId));
+            external.RemoveAll(g => inCatalog.Contains(g.BggId));
+
+            var filtersNeedDetails = playerCount.HasValue || minBggRating.HasValue;
+            var sortNeedsDetails = sort is "most_known" or "bgg_rating";
+            List<GameSuggestionDto> items;
+            int excluded = 0, unsorted = 0;
+            if (filtersNeedDetails)
+            {
+                items = FilterSortAndPageLocalSuggestions(local, normalizedQuery, 0, int.MaxValue, isExpansion, playerCount, minBggRating, sort);
+                excluded = external.Count;
+            }
+            else if (sortNeedsDetails)
+            {
+                items = FilterSortAndPageLocalSuggestions(local, normalizedQuery, 0, int.MaxValue, isExpansion, null, null, sort);
+                var rest = FilterSortAndPageLocalSuggestions(external, normalizedQuery, 0, int.MaxValue, isExpansion, null, null, "relevance");
+                unsorted = rest.Count;
+                items.AddRange(rest);
+            }
+            else
+            {
+                items = FilterSortAndPageLocalSuggestions(local.Concat(external), normalizedQuery, 0, int.MaxValue, isExpansion, null, null, sort);
+            }
+
+            var extras = new SearchExtras(items, new SuggestionSearchMeta(bgg.Reach, excluded, unsorted, bgg.Truncated));
+            _cache.Set(key, extras, TimeSpan.FromMinutes(2));
+            return new SearchPlan(catalogCount, extras.Items, extras.Meta);
+        }
+
+        /// <summary>Whether the catalogue has any title match at all (whatever the filters): when not, nothing in it can repeat.</summary>
+        private async Task<bool> CatalogKnowsAnyAsync(string query, CancellationToken cancellationToken) =>
+            await _gameSearchCatalogService.CountAsync(query, null, null, null, cancellationToken) > 0;
+
+        /// <summary>Cover, players and rating of the BGG games on this page only (cached per game); name, year and type stay as listed.</summary>
+        private async Task<List<GameSuggestionDto>> WithBggDetailsAsync(List<GameSuggestionDto> page, CancellationToken cancellationToken)
+        {
+            var listed = page.Where(g => string.IsNullOrEmpty(g.Id)).Select(g => g.BggId).ToList();
+            if (listed.Count == 0) return page;
+            var details = await _bggGameDetails.GetAsync(listed, cancellationToken);
+            return page.Select(g =>
+            {
+                if (!string.IsNullOrEmpty(g.Id) || !details.TryGetValue(g.BggId, out var detail)) return g;
+                var shown = detail.Copy();
+                shown.Name = g.Name;
+                shown.YearPublished = g.YearPublished ?? detail.YearPublished;
+                shown.IsExpansion = g.IsExpansion;
+                return shown;
+            }).ToList();
         }
 
 
@@ -1801,6 +1762,8 @@ namespace MeepleBoard.Services.Implementations
             game.SetSupportsCampaign(
                 bgg.SupportsCampaign);
 
+            ApplyBggCommunity(game, bgg);
+
             game.UpdateBggStats(
                 bgg.Description,
                 bgg.ImageUrl,
@@ -1987,6 +1950,8 @@ namespace MeepleBoard.Services.Implementations
             existingGame.SetSupportsCampaign(
                 game.SupportsCampaign);
 
+            ApplyBggCommunity(existingGame, game);
+
             existingGame.SetBggRanking(
                 game.BggRanking);
 
@@ -2009,5 +1974,16 @@ namespace MeepleBoard.Services.Implementations
 
             return true;
         }
+
+        /// <summary>
+        /// Votes, categories, mechanics, designers and publishers come in the same /thing reading (no extra request).
+        /// Only a DTO read from BGG's XML carries them (<see cref="GameDto.BggLinks"/> set); anything else keeps what is stored.
+        /// </summary>
+        private static void ApplyBggCommunity(Game target, GameDto bgg)
+        {
+            if (bgg.BggLinks == null) return;
+            target.SetBggCommunity(bgg.PlayerVotes, bgg.PlayerPollVotes, bgg.BggOtherPolls, bgg.BggLinks);
+        }
+
     }
 }

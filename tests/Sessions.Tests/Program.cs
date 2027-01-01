@@ -9,6 +9,7 @@ using System.Text.Json;
 using AutoMapper;
 using MeepleBoard.Domain.Entities;
 using MeepleBoard.Domain.Interfaces;
+using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Implementations;
 using MeepleBoard.Services.Interfaces;
 using MeepleBoard.Services.Job;
@@ -269,7 +270,101 @@ await Check("cancel endpoint: guest 403, anonymous 401, unknown 404, running or 
     await Post(toCancel.Id, "cancel", organizer, HttpStatusCode.NoContent);
     Assert(repository.Deleted.Count == 0 && toCancel.Status == "Cancelled" && toCancel.EndDate != null, "the scheduled session is cancelled and kept in the history (SESS-CANCEL)");
 });
-Console.WriteLine($"{passed} isolated session start/end tests passed.");
+async Task Send(HttpMethod method, string path, Guid? user, HttpStatusCode expected) {
+    using var request = new HttpRequestMessage(method, path);
+    if (user.HasValue) request.Headers.Add("X-Fixture-User", user.Value.ToString());
+    using var response = await client.SendAsync(request);
+    Assert(response.StatusCode == expected, $"{method} {path}: expected {expected}, got {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+}
+GameSessionPlayer Link(GameSession s, Guid user) => s.Players.Single(p => p.UserId == user);
+GameSession Open(DateTime start, Guid organizerId, params Guid[] accepted) {
+    var s = Sessions.Create(start, organizer: organizerId);
+    foreach (var id in accepted) { var p = new GameSessionPlayer(s.Id, id); p.Accept(); Sessions.Set(p, "RespondedAt", start.AddHours(-1)); s.Players.Add(p); }
+    repository.Add(s); return s;
+}
+await Sync("leaving and removal: domain rules (organizer never leaves nor is removed; only current links; reinvite starts fresh)", () => {
+    var s = Sessions.Create(now.AddHours(2), organizer: organizer);
+    var pending = new GameSessionPlayer(s.Id, Guid.NewGuid()); s.Players.Add(pending);
+    Throws<InvalidOperationException>(() => pending.Leave(), "a pending invitation is declined, not left");
+    Throws<InvalidOperationException>(() => s.Players.Single(p => p.IsOrganizer).Leave(), "organizer cannot leave");
+    Throws<InvalidOperationException>(() => s.Players.Single(p => p.IsOrganizer).RemoveByOrganizer(), "organizer cannot be removed");
+    pending.RemoveByOrganizer();
+    Assert(pending.Status == MeepleBoard.Domain.Enums.GameSessionInviteStatus.Removed && pending.LeftAt != null && !pending.IsCurrent, "removed with its time");
+    Throws<InvalidOperationException>(() => pending.RemoveByOrganizer(), "already out");
+    pending.Reinvite();
+    Assert(pending.Status == MeepleBoard.Domain.Enums.GameSessionInviteStatus.Pending && pending.LeftAt == null && pending.RespondedAt == null, "fresh invitation");
+    Throws<InvalidOperationException>(() => pending.Reinvite(), "a current invitation is not invited again");
+    pending.Accept(); pending.Leave();
+    Assert(pending.Status == MeepleBoard.Domain.Enums.GameSessionInviteStatus.Left && pending.LeftAt != null, "left with its time");
+});
+await Check("remove endpoint: guest 403, anonymous 401, unknown 404, organizer 409, ended or cancelled 409; nothing changes", async () => {
+    var other = Guid.NewGuid();
+    var s = Open(now.AddHours(3), organizer, guest, other);
+    var ended = Open(now.AddDays(-3), organizer, guest); ended.AutoClose(now);
+    var cancelled = Open(now.AddDays(2), organizer, guest); cancelled.CancelSession();
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{s.Id}/players/{other}", guest, HttpStatusCode.Forbidden);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{s.Id}/players/{other}", null, HttpStatusCode.Unauthorized);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{Guid.NewGuid()}/players/{other}", organizer, HttpStatusCode.NotFound);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{s.Id}/players/{Guid.NewGuid()}", organizer, HttpStatusCode.NotFound);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{s.Id}/players/{organizer}", organizer, HttpStatusCode.Conflict);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{ended.Id}/players/{guest}", organizer, HttpStatusCode.Conflict);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{cancelled.Id}/players/{guest}", organizer, HttpStatusCode.Conflict);
+    Assert(s.Players.All(p => p.IsCurrent) && Link(ended, guest).IsCurrent && Link(cancelled, guest).IsCurrent, "refused removals changed a link");
+});
+await Check("organizer removes an invitation or a guest while open; a running session keeps its last guest (end it instead); matches untouched", async () => {
+    var other = Guid.NewGuid(); var invited = Guid.NewGuid();
+    var s = Open(now.AddHours(-1), organizer, guest, other);
+    s.Players.Add(new GameSessionPlayer(s.Id, invited));
+    var match = (Match)Activator.CreateInstance(typeof(Match), true)!; s.Matches.Add(match);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{s.Id}/players/{invited}", organizer, HttpStatusCode.NoContent);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{s.Id}/players/{other}", organizer, HttpStatusCode.NoContent);
+    Assert(Link(s, invited).Status == MeepleBoard.Domain.Enums.GameSessionInviteStatus.Removed && Link(s, other).Status == MeepleBoard.Domain.Enums.GameSessionInviteStatus.Removed, "both removed");
+    Assert(s.Status == "Active" && s.AcceptedGuestCount == 1, "still running with one guest");
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{s.Id}/players/{guest}", organizer, HttpStatusCode.Conflict);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{s.Id}/players/{other}", organizer, HttpStatusCode.Conflict);
+    Assert(Link(s, guest).IsCurrent && s.Matches.Single() == match, "last guest and matches kept");
+    var waiting2 = Open(now.AddHours(4), organizer, guest);
+    await Send(HttpMethod.Delete, $"/MeepleBoard/session/{waiting2.Id}/players/{guest}", organizer, HttpStatusCode.NoContent);
+    Assert(waiting2.Status == "Upcoming" && waiting2.AcceptedGuestCount == 0, "a scheduled session may lose its only guest (the cleanup job cancels it if nobody accepts)");
+});
+await Check("leave endpoint: organizer 409, non-member 403, anonymous 401, ended 409, twice 409; a guest leaves a scheduled session", async () => {
+    var s = Open(now.AddHours(6), organizer, guest);
+    var ended = Open(now.AddDays(-3), organizer, guest); ended.AutoClose(now);
+    await Send(HttpMethod.Post, $"/MeepleBoard/session/{s.Id}/leave", organizer, HttpStatusCode.Conflict);
+    await Send(HttpMethod.Post, $"/MeepleBoard/session/{s.Id}/leave", Guid.NewGuid(), HttpStatusCode.Forbidden);
+    await Send(HttpMethod.Post, $"/MeepleBoard/session/{s.Id}/leave", null, HttpStatusCode.Unauthorized);
+    await Send(HttpMethod.Post, $"/MeepleBoard/session/{ended.Id}/leave", guest, HttpStatusCode.Conflict);
+    await Send(HttpMethod.Post, $"/MeepleBoard/session/{s.Id}/leave", guest, HttpStatusCode.NoContent);
+    Assert(Link(s, guest).Status == MeepleBoard.Domain.Enums.GameSessionInviteStatus.Left && Link(ended, guest).IsCurrent, "left only the open one");
+    await Send(HttpMethod.Post, $"/MeepleBoard/session/{s.Id}/leave", guest, HttpStatusCode.Conflict);
+});
+await Check("the last guest leaving a running session ends it now; another guest leaving keeps it running; matches untouched", async () => {
+    var other = Guid.NewGuid();
+    var s = Open(now.AddHours(-2), organizer, guest, other);
+    var match = (Match)Activator.CreateInstance(typeof(Match), true)!; s.Matches.Add(match);
+    await Send(HttpMethod.Post, $"/MeepleBoard/session/{s.Id}/leave", other, HttpStatusCode.NoContent);
+    Assert(s.Status == "Active" && s.EndDate == null, "still running with a guest");
+    await Send(HttpMethod.Post, $"/MeepleBoard/session/{s.Id}/leave", guest, HttpStatusCode.NoContent);
+    Assert(s.Status == "Closed" && s.EndDate != null && s.Matches.Single() == match, "ended at once, with its matches");
+    Assert(Link(s, guest).Status == MeepleBoard.Domain.Enums.GameSessionInviteStatus.Left, "the guest left");
+});
+await Sync("SESS-COMPAT01: whoever left or was removed is sent apart, so an older app only ever meets statuses 0-2", () => {
+    var left = Guid.NewGuid(); var removed = Guid.NewGuid(); var declined = Guid.NewGuid(); var pending = Guid.NewGuid();
+    var s = Open(now.AddHours(5), organizer, guest, left, removed);
+    Link(s, left).Leave(); Link(s, removed).RemoveByOrganizer();
+    var d = new GameSessionPlayer(s.Id, declined); d.Decline(); s.Players.Add(d);
+    s.Players.Add(new GameSessionPlayer(s.Id, pending));
+    var dto = mapper.Map<GameSessionDto>(s);
+    var json = System.Text.Json.JsonSerializer.Serialize(dto, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+    using var doc = System.Text.Json.JsonDocument.Parse(json);
+    var players = doc.RootElement.GetProperty("players").EnumerateArray().ToList();
+    var former = doc.RootElement.GetProperty("formerPlayers").EnumerateArray().ToList();
+    Assert(players.All(p => p.GetProperty("status").GetInt32() is >= 0 and <= 2), "players carry only the statuses every app version knows");
+    Assert(players.Select(p => p.GetProperty("userId").GetGuid()).ToHashSet().SetEquals(new[] { organizer, guest, declined, pending }), "the organiser, the guest, the declined and the pending invitation stay in players");
+    Assert(former.Select(p => (p.GetProperty("userId").GetGuid(), p.GetProperty("status").GetInt32())).ToHashSet().SetEquals(new[] { (left, 3), (removed, 4) }), "left (3) and removed (4) in formerPlayers");
+    Assert(doc.RootElement.GetProperty("acceptedGuestCount").GetInt32() == 1 && doc.RootElement.GetProperty("playerCount").GetInt32() == 4, "counts only whoever is still invited or declined");
+});
+Console.WriteLine($"{passed} isolated session start/end, removal and leave tests passed.");
 await app.StopAsync();
 
 static void Throws<T>(Action action, string message) where T : Exception {
@@ -297,6 +392,7 @@ public static class Sessions {
 }
 public class Repository(List<GameSession> sessions) : IGameSessionRepository {
     public int Saves;
+    public void Add(GameSession session) => sessions.Add(session);
     public Task<IReadOnlyList<GameSession>> GetListAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<GameSession>>(sessions);
     public Task<IReadOnlyList<GameSession>> GetMineAsync(Guid userId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<GameSession>>(sessions.Where(s => s.OrganizerId == userId || s.Players.Any(p => p.UserId == userId)).ToList());
     public Task<Dictionary<Guid, int>> CountPlayedMatchesAsync(IReadOnlyCollection<Guid> sessionIds, Guid userId, CancellationToken ct = default) =>

@@ -36,7 +36,7 @@ const root = path.resolve(__dirname, '../..'), base = 'http://127.0.0.1:5099';
   assert.equal(created.status, 200, 'fixture: ' + JSON.stringify(created.data));
   const f = created.data;
   // The match and the disposable sessions go also when a check fails.
-  let match = null, cleaned = false;
+  let match = null, forgotten = null, cleaned = false;
   try {
   pass('disposable sessions created for the two fixture accounts: running, scheduled, past its automatic end and five races');
 
@@ -75,13 +75,21 @@ const root = path.resolve(__dirname, '../..'), base = 'http://127.0.0.1:5099';
   assert.deepEqual(await stored(f.running), ended, 'repeating changed the stored end');
   pass('the organizer terminates the running session: actual end stored, not automatic, 2 players and its match kept; three repeats return 200 and change nothing');
 
-  // 4. After terminating: no new matches in it, and no cancelling.
-  const late = await call(organizer, 'POST', '/matches', { gameId: game.id, gameName: game.name, gameSessionId: f.running, matchDate: new Date().toISOString(), isSoloGame: false,
-    winnerId: organizer.id, playerIds: [organizer.id, guest.id], scoreSummary: 'Verificação: depois de terminar', durationInMinutes: 10, durationMethod: 'Measured', personalRating: 5 }, 409);
-  assert.match(late.data.message, /encerrada/);
+  // 4. After terminating (SESS-ESQ01, 6.4): for 48 hours accepted players may still register a forgotten match, dated
+  //    within the session (from one hour before the start to the end); a match dated after the end is refused (400).
+  //    Cancelling a terminated session stays refused (409).
+  const lateBody = { gameId: game.id, gameName: game.name, gameSessionId: f.running, isSoloGame: false, winnerId: organizer.id, playerIds: [organizer.id, guest.id],
+    playerScores: [{ userId: organizer.id, score: 7 }, { userId: guest.id, score: 4 }], durationInMinutes: 10, durationMethod: 'Measured', personalRating: 5 };
+  const afterEnd = await call(organizer, 'POST', '/matches', { ...lateBody, matchDate: new Date(utc(ended.endDate) + 5 * 60_000).toISOString(), scoreSummary: 'Verificação: depois do fim' }, 400);
+  assert.match(afterEnd.data.message, /data e a hora da sessão/);
+  forgotten = (await call(organizer, 'POST', '/matches', { ...lateBody, matchDate: new Date(utc(ended.endDate) - 5 * 60_000).toISOString(), scoreSummary: 'Verificação: partida esquecida' }, 201)).data;
+  const withForgotten = (await call(guest, 'GET', `/session/${f.running}`, null, 200)).data;
+  assert.ok(withForgotten.lateRegistrationUntil && utc(withForgotten.lateRegistrationUntil) - utc(ended.endDate) === 48 * 3600e3, 'open for 48 hours after the end');
+  assert.ok(withForgotten.matches.some(m => m.id === forgotten.id), 'the forgotten match is in the session');
   await call(organizer, 'POST', `/session/${f.running}/cancel`, null, 409);
-  assert.equal((await stored(f.running)).matches, 1);
-  pass('a terminated session refuses new matches (409) and cancelling (409)');
+  const afterCancel = await stored(f.running);
+  assert.equal(afterCancel.matches, 2); assert.equal(afterCancel.isCancelled, false); assert.equal(utc(afterCancel.endDate), utc(ended.endDate), 'the end is unchanged');
+  pass('a terminated session takes a forgotten match dated within it for 48 hours (one dated after the end: 400) and refuses cancelling (409)');
 
   // 5. Past its automatic end but not yet stored: terminating keeps the automatic end.
   await call(organizer, 'POST', `/session/${f.due}/close`, null, 200);
@@ -109,15 +117,18 @@ const root = path.resolve(__dirname, '../..'), base = 'http://127.0.0.1:5099';
   }
   pass(`5 races of 6 manual + 6 automatic closes each: one consistent end per session (manual first ${outcomes.manual}, automatic first ${outcomes.automatic}); later closes change nothing`);
 
-  // 7. Cancelling the scheduled session works; then everything disposable goes.
+  // 7. Cancelling the scheduled session works and keeps it as «Cancelada» (SESS-CANCEL, 6.4); then everything disposable goes.
   await call(organizer, 'POST', `/session/${f.scheduled}/cancel`, null, 204);
-  assert.equal((await fixture('GET', `/${f.scheduled}`)).status, 404);
+  assert.equal((await stored(f.scheduled)).isCancelled, true, 'kept in the history as cancelled');
+  assert.equal((await call(guest, 'GET', `/session/${f.scheduled}`, null, 200)).data.status, 'Cancelled');
+  await call(organizer, 'DELETE', `/matches/${forgotten.id}`, null, 204); forgotten = null;
   await call(organizer, 'DELETE', `/matches/${match.id}`, null, 204); match = null;
   cleaned = true; assert.equal((await fixture('DELETE', '/fixture')).status, 204);
   assert.deepEqual(await averages(), initial, 'the game average is back to where it was');
-  pass('the organizer cancels the scheduled session (204, removed); the verification match and the disposable sessions are deleted; the game average is back to where it was');
+  pass('the organizer cancels the scheduled session (204, kept as cancelled); the verification matches and the disposable sessions are deleted; the game average is back to where it was');
   } finally {
     if (!cleaned) {
+      if (forgotten) await call(organizer, 'DELETE', `/matches/${forgotten.id}`);
       if (match) await call(organizer, 'DELETE', `/matches/${match.id}`);
       await fixture('DELETE', '/fixture');
       console.log('CLEAN disposable sessions removed after a failure');

@@ -40,6 +40,8 @@ namespace MeepleBoard.Domain.Interfaces
         // ── Partidas ───────────────────────────────────────────────────────────
 
         Task<CampaignMatch?> GetCampaignMatchAsync(Guid campaignId, Guid matchId, CancellationToken ct = default);
+        /// <summary>The campaign a match was registered in, if any.</summary>
+        Task<Guid?> GetCampaignIdForMatchAsync(Guid matchId, CancellationToken ct = default);
         Task AddCampaignMatchAsync(CampaignMatch campaignMatch, CancellationToken ct = default);
         Task RemoveCampaignMatchAsync(Guid campaignId, Guid matchId, CancellationToken ct = default);
 

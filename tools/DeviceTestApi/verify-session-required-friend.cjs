@@ -40,12 +40,14 @@ run({ label: 'requiredfriend', ...quartet() }, async world => {
   const after = await send('GET', '/MeepleBoard/session/mine', tokens[0]);
   for (const existing of original) assert.deepEqual(after.find(s => s.id === existing.id), existing);
   console.log('PASS earlier sessions of these people unchanged');
-  // Cancelling (organizer only) removes the session and leaves the others as they were.
+  // Cancelling (organizer only) keeps the session in the history as «Cancelada» (SESS-CANCEL; it is no longer
+  // deleted) and leaves the others as they were.
   await send('POST', '/MeepleBoard/session/' + created.id + '/cancel', tokens[1], undefined, 403);
   await send('POST', '/MeepleBoard/session/' + created.id + '/cancel', tokens[0], undefined, 204);
-  await send('GET', '/MeepleBoard/session/' + created.id, tokens[0], undefined, 404);
+  assert.equal((await send('GET', '/MeepleBoard/session/' + created.id, tokens[0])).status, 'Cancelled');
   const final = await send('GET', '/MeepleBoard/session/mine', tokens[0]);
-  assert.ok(!final.some(s => s.id === created.id));
+  const listed = final.find(s => s.id === created.id);
+  assert.ok(!listed || listed.status === 'Cancelled', 'if listed, as cancelled');
   for (const existing of original) assert.deepEqual(final.find(s => s.id === existing.id), existing);
-  console.log('PASS cancellation (organizer only) removes the session; the others unchanged');
+  console.log('PASS cancellation (organizer only) keeps the session as cancelled; the others unchanged');
 }).catch(error => { console.error(error.message); process.exitCode = 1; });

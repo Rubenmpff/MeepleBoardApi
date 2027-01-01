@@ -76,7 +76,7 @@ Em `tools/DeviceTestApi/*.cjs`, com a API DeviceTests a correr:
 
 | Área | Verificadores |
 | --- | --- |
-| Catálogo e biblioteca | `verify-catalog-search`, `verify-game-paging`, `verify-library-statuses`, `verify-game-page`, `verify-game-friends`, `verify-game-resources` |
+| Catálogo e biblioteca | `verify-catalog-search`, `verify-game-paging`, `verify-library-statuses`, `verify-game-page`, `verify-game-friends`, `verify-game-resources`, `verify-bgg-community` (precisa da amostra BGG local; o arranque aplica-a aos jogos de teste com o mesmo ID BGG); na app, `verify-bgg-recommendations` importa os jogos da amostra pela importação da API (fixture `/device-test/disposable/bgg-sample-games`, sem pedidos ao BGG), e confere pesquisa, biblioteca, página do jogo, filtros e «Escolher um jogo»; os jogos criados saem com a pessoa descartável |
 | Sessões | `verify-session-writes`, `-dates`, `-required-friend`, `-invite-friends`, `-match-details`, `-campaign-reading`, `-close`, `-auto-close`, `verify-planned-game-journey` |
 | Partidas, diário e fotografias | `verify-local-photos`, `verify-photo-metadata`, `verify-journal-note`, `verify-publication-photos`, `verify-own-experience`, `verify-ratings-experiences`, `verify-durations`, `verify-match-records` (expansões, «Avaliar depois», «por indicar», partidas antigas) |
 | Estatísticas | `verify-statistics`, `verify-company`, `verify-company-context`, `verify-company-companions` |

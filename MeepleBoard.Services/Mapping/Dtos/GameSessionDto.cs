@@ -60,7 +60,14 @@ public class GameSessionDto
     /// </summary>
     public bool InviteAvailable { get; set; } = true;
 
+    /// <summary>Whoever is in the session (pending or accepted) or declined: statuses 0–2, the ones every app version knows.</summary>
     public List<GameSessionPlayerDto> Players { get; set; } = new();
+
+    /// <summary>
+    /// Whoever left (3) or was removed (4), kept apart so that an app that predates these statuses never meets them
+    /// (SESS-COMPAT01): it simply no longer lists them, which is what they are: no longer in the session.
+    /// </summary>
+    public List<GameSessionPlayerDto> FormerPlayers { get; set; } = new();
     public List<MatchDto> Matches { get; set; } = new();
 
     public int PlayerCount => Players?.Count ?? 0;

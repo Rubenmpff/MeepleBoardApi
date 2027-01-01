@@ -7,5 +7,8 @@ namespace MeepleBoard.Services.DTOs
     public class UpdateMatchExpansionsDto
     {
         public List<Guid> ExpansionIds { get; init; } = new();
+
+        /// <summary>Expansions not imported yet, by BGG id (listed by BGG for this game); imported before saving.</summary>
+        public List<int> ExpansionBggIds { get; init; } = new();
     }
 }

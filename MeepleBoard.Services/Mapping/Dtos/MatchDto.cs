@@ -64,8 +64,17 @@ namespace MeepleBoard.Services.DTOs
         /// <summary>Expansions used in this match (EXP01); empty when none were indicated, as in older matches.</summary>
         public List<MatchExpansionDto> Expansions { get; set; } = new();
 
+        /// <summary>The session the match was registered in, if any (who may be added: its accepted participants).</summary>
+        public Guid? GameSessionId { get; set; }
+
+        /// <summary>On the detail only: the campaign the match belongs to, if any (who may be added: its members).</summary>
+        public Guid? CampaignId { get; set; }
+
         /// <summary>On update only: the expansions as they should be; null leaves them as they are.</summary>
         public List<Guid>? ExpansionIds { get; init; }
+
+        /// <summary>On update only: expansions not imported yet, by BGG id, added to <see cref="ExpansionIds"/>.</summary>
+        public List<int>? ExpansionBggIds { get; init; }
 
         /// <summary>The viewer chose «Avaliar depois» and has not rated yet («por avaliar»).</summary>
         public bool RatingDeferred { get; set; }

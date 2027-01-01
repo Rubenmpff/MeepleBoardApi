@@ -1,4 +1,5 @@
 ﻿using MeepleBoard.Domain.Entities;
+using MeepleBoard.Services.Catalog;
 using MeepleBoard.Services.DTOs;
 using MeepleBoard.Services.Mapping.Dtos;
 
@@ -114,10 +115,25 @@ public interface IGameService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The expansions that can be indicated in a match of this game (EXP01): games in MeepleBoard that are expansions of
-    /// it, by id or by its BGG id — the same rule the match validates. No BGG search by name. In name order.
+    /// The expansions that can be indicated in a match of this game (EXP01), in name order: the local ones compatible
+    /// with it and the ones BGG links to it that are not imported yet (id null). No BGG search by name.
     /// </summary>
     Task<List<GameSuggestionDto>> GetMatchExpansionsAsync(Guid baseGameId, CancellationToken cancellationToken = default);
+
+    /// <summary>Same list as <see cref="GetMatchExpansionsAsync"/>, saying whether BGG was reached ("none" vs "unknown").</summary>
+    Task<MatchExpansionOptions> GetMatchExpansionOptionsAsync(Guid baseGameId, CancellationToken cancellationToken = default);
+
+    /// <summary>Local ids of the expansions chosen by id or by BGG id (imported if needed, before the match is written).</summary>
+    Task<List<Guid>> ResolveMatchExpansionsAsync(Game baseGame, IReadOnlyCollection<Guid>? ids, IReadOnlyCollection<int>? bggIds, CancellationToken cancellationToken = default);
+
+    /// <summary>Whether BGG lists this game among the expansions of the base game (cached; false when BGG is not reached).</summary>
+    Task<bool> IsListedExpansionAsync(Game baseGame, Game expansion, CancellationToken cancellationToken = default);
+
+    /// <summary>A page of suggestions with what the search could not do (filters BGG cannot answer, BGG not reached).</summary>
+    Task<SuggestionPage> SearchSuggestionPageAsync(string query, int offset, int limit, bool? isExpansion, int? playerCount, double? minBggRating, string sort, CancellationToken cancellationToken);
+
+    /// <summary>The total of <see cref="SearchSuggestionPageAsync"/> for the same query, filters and sort, with the same meta.</summary>
+    Task<SuggestionCount> CountSuggestionsWithMetaAsync(string query, bool? isExpansion = null, int? playerCount = null, double? minBggRating = null, string sort = "relevance", CancellationToken ct = default);
 
     // Garante que o jogo existe na BD com dados mínimos (sem Description).
     // Usado por MatchService e UserGameLibraryService em interações reais.

@@ -36,7 +36,7 @@ namespace MeepleBoard.Domain.Entities
         // Mantém (pode ser útil para auditoria/compat)
         public DateTime JoinedAt { get; private set; } = DateTime.UtcNow;
 
-        // Se no futuro quiseres permitir "sair" (por agora não usas)
+        // When the person left or was removed (Status Left or Removed).
         public DateTime? LeftAt { get; private set; }
 
         private GameSessionPlayer() { }
@@ -81,10 +81,41 @@ namespace MeepleBoard.Domain.Entities
             RespondedAt = DateTime.UtcNow;
         }
 
+        /// <summary>Still part of the session: an invitation waiting for an answer or an accepted one.</summary>
+        public bool IsCurrent => Status is GameSessionInviteStatus.Pending or GameSessionInviteStatus.Accepted;
+
         public void MarkAsLeft()
         {
             if (!LeftAt.HasValue)
                 LeftAt = DateTime.UtcNow;
+        }
+
+        /// <summary>The person leaves an accepted session. Whoever organises never leaves (they close or cancel it).</summary>
+        public void Leave()
+        {
+            if (IsOrganizer) throw new InvalidOperationException("Quem organiza não sai da sessão: encerra-a ou cancela-a.");
+            if (Status != GameSessionInviteStatus.Accepted) throw new InvalidOperationException("Só podes sair de uma sessão que aceitaste.");
+            Status = GameSessionInviteStatus.Left;
+            LeftAt = DateTime.UtcNow;
+        }
+
+        /// <summary>Whoever organises removes an invitation or an accepted participant.</summary>
+        public void RemoveByOrganizer()
+        {
+            if (IsOrganizer) throw new InvalidOperationException("Quem organiza não pode ser removido da sessão.");
+            if (!IsCurrent) throw new InvalidOperationException("Esta pessoa já não está na sessão.");
+            Status = GameSessionInviteStatus.Removed;
+            LeftAt = DateTime.UtcNow;
+        }
+
+        /// <summary>A person who left or was removed is invited again: a fresh invitation.</summary>
+        public void Reinvite()
+        {
+            if (IsCurrent) throw new InvalidOperationException("Este utilizador já foi convidado ou já pertence à sessão.");
+            Status = GameSessionInviteStatus.Pending;
+            InvitedAt = DateTime.UtcNow;
+            RespondedAt = null;
+            LeftAt = null;
         }
     }
 }

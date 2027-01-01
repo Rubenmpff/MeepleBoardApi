@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace MeepleBoard.Domain.Entities
@@ -97,6 +98,41 @@ namespace MeepleBoard.Domain.Entities
         // ou categoria "Campaign Games"). Usado para avisar o utilizador ao criar uma
         // campanha com um jogo que normalmente não é jogado em campanha.
         public bool SupportsCampaign { get; private set; } = false;
+
+        // ─── Comunidade BGG (pedido /thing já existente) ──────────────────────
+        // Votos em bruto de «suggested_numplayers» (JSON), as conclusões pelas regras de outubro
+        // (listas "3" ou "6,8" ou "4,5,8+", vazias = sem conclusão) e o total de votos da votação.
+        // Null em todos = o jogo ainda não foi lido do BGG desde que estes dados existem.
+        public string? BggPlayerVotesJson { get; private set; }
+
+        [MaxLength(200)]
+        public string? BggBestPlayers { get; private set; }
+
+        [MaxLength(200)]
+        public string? BggRecommendedPlayers { get; private set; }
+
+        public int? BggPlayerPollVotes { get; private set; }
+
+        /// <summary>Votações de idade e de dependência da língua, em bruto (JSON).</summary>
+        public string? BggOtherPollsJson { get; private set; }
+
+        /// <summary>Categorias, mecânicas, autores e editoras do BGG, com o id e o nome original (JSON).</summary>
+        public string? BggLinksJson { get; private set; }
+
+        [NotMapped]
+        public List<BggPlayerVote> BggPlayerVotes => BggPlayerPoll.Read(BggPlayerVotesJson, new List<BggPlayerVote>());
+
+        [NotMapped]
+        public List<string> BggBestPlayerCounts => BggPlayerPoll.Split(BggBestPlayers);
+
+        [NotMapped]
+        public List<string> BggRecommendedPlayerCounts => BggPlayerPoll.Split(BggRecommendedPlayers);
+
+        [NotMapped]
+        public BggLinks BggLinks => BggPlayerPoll.Read(BggLinksJson, BggLinks.Empty);
+
+        [NotMapped]
+        public BggOtherPolls BggOtherPolls => BggPlayerPoll.Read(BggOtherPollsJson, BggOtherPolls.Empty);
 
         public DateTime CreatedAt { get; private set; } = DateTime.UtcNow;
 
@@ -277,6 +313,8 @@ namespace MeepleBoard.Domain.Entities
             }
         }
 
+        // A null argument keeps the stored value: the catalogue import and the cover job pass only what they read.
+        // Clearing the ranking or the player counts is done by SetBggRanking and SetPlayerCount (the daily sync).
         public void UpdateBggStats(
             string? description,
             string? imageUrl,
@@ -303,13 +341,13 @@ namespace MeepleBoard.Domain.Entities
                 updated = true;
             }
 
-            if (BggRanking != bggRanking)
+            if (bggRanking.HasValue && BggRanking != bggRanking)
             {
                 BggRanking = bggRanking;
                 updated = true;
             }
 
-            if (AverageRating != averageRating)
+            if (averageRating.HasValue && AverageRating != averageRating)
             {
                 AverageRating = averageRating;
                 updated = true;
@@ -321,21 +359,18 @@ namespace MeepleBoard.Domain.Entities
                 updated = true;
             }
 
-            if (YearPublished != yearPublished)
+            if (yearPublished.HasValue && YearPublished != yearPublished)
             {
                 YearPublished = yearPublished;
                 updated = true;
             }
 
-            if (MinPlayers != minPlayers)
+            var newMin = minPlayers ?? MinPlayers;
+            var newMax = maxPlayers ?? MaxPlayers;
+            if ((MinPlayers != newMin || MaxPlayers != newMax) && !(newMin > newMax))
             {
-                MinPlayers = minPlayers;
-                updated = true;
-            }
-
-            if (MaxPlayers != maxPlayers)
-            {
-                MaxPlayers = maxPlayers;
+                MinPlayers = newMin;
+                MaxPlayers = newMax;
                 updated = true;
             }
 
@@ -380,6 +415,34 @@ namespace MeepleBoard.Domain.Entities
             MaxPlayTime = max;
             MinAge = age;
             AverageWeight = weight;
+            SetUpdatedAt();
+        }
+
+        /// <summary>
+        /// Dados da comunidade BGG lidos no mesmo pedido /thing: guarda os votos em bruto e as conclusões
+        /// (<see cref="BggPlayerPoll.Derive"/>). Sem votação no XML, a recomendação fica vazia e nada se inventa.
+        /// </summary>
+        public void SetBggCommunity(IReadOnlyList<BggPlayerVote>? playerVotes, int? playerPollVotes, BggOtherPolls? otherPolls, BggLinks? links)
+        {
+            var votes = (playerVotes ?? Array.Empty<BggPlayerVote>())
+                .Where(v => !string.IsNullOrWhiteSpace(v.Players) && v.Best >= 0 && v.Recommended >= 0 && v.NotRecommended >= 0)
+                .ToList();
+            var (best, recommended) = BggPlayerPoll.Derive(votes);
+            var votesJson = JsonSerializer.Serialize(votes, BggPlayerPoll.Json);
+            var otherJson = JsonSerializer.Serialize(otherPolls ?? BggOtherPolls.Empty, BggPlayerPoll.Json);
+            var linksJson = JsonSerializer.Serialize(links ?? BggLinks.Empty, BggPlayerPoll.Json);
+            var bestText = BggPlayerPoll.Join(best);
+            var recommendedText = BggPlayerPoll.Join(recommended);
+            var total = playerPollVotes is >= 0 ? playerPollVotes : votes.Sum(v => v.Total);
+
+            if (BggPlayerVotesJson == votesJson && BggBestPlayers == bestText && BggRecommendedPlayers == recommendedText
+                && BggPlayerPollVotes == total && BggOtherPollsJson == otherJson && BggLinksJson == linksJson) return;
+            BggPlayerVotesJson = votesJson;
+            BggBestPlayers = bestText;
+            BggRecommendedPlayers = recommendedText;
+            BggPlayerPollVotes = total;
+            BggOtherPollsJson = otherJson;
+            BggLinksJson = linksJson;
             SetUpdatedAt();
         }
 

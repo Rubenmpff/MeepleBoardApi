@@ -102,7 +102,7 @@ namespace MeepleBoard.Services.Implementations
             // Verifica se o jogador já está na partida
             bool alreadyExists = await _matchPlayerRepository.ExistsAsync(playerId, matchId, cancellationToken);
             if (alreadyExists)
-                throw new InvalidOperationException("O jogador já está registrado nesta partida.");
+                throw new InvalidOperationException("Esta pessoa já é jogadora nesta partida.");
 
             // The same company rules as registering (MatchCompany): no block with anyone already playing; in a session an
             // accepted participant, otherwise an accepted friend of whoever registered the match.
@@ -118,8 +118,17 @@ namespace MeepleBoard.Services.Implementations
             else if (!await _friendships.ExistsAcceptedAsync(actorId, playerId, cancellationToken))
                 throw new InvalidOperationException(MatchCompany.NotFriends);
 
+            // An explicit result must stay valid with one more player: a new player did not win (competitive) or shares the
+            // team result (cooperative); Solo admits nobody else. Otherwise the correction goes through PUT …/players.
+            string? outcome = null;
+            if (match.Result != null)
+            {
+                outcome = match.GameMode == "COMPETITIVE" && match.Result is "Win" or "Draw" ? "Loss" : match.Result;
+                RequireValidResult(match, match.MatchPlayers.Select(p => p.UserId).Append(playerId));
+            }
             // Adiciona o jogador à partida
             var matchPlayer = new MatchPlayer(matchId, playerId);
+            if (outcome != null) matchPlayer.SetOutcome(outcome);
             await _matchPlayerRepository.AddAsync(matchPlayer, cancellationToken);
             await _matchPlayerRepository.CommitAsync(cancellationToken);
             // A player who comes back makes an existing diary rating eligible again.
@@ -139,12 +148,32 @@ namespace MeepleBoard.Services.Implementations
             var matchPlayer = await _matchPlayerRepository.GetByMatchAndPlayerAsync(matchId, playerId, cancellationToken);
             if (matchPlayer == null)
                 throw new KeyNotFoundException("Jogador não encontrado na partida.");
+            if (match.CreatorId == playerId)
+                throw new InvalidOperationException("Quem registou a partida não pode ser removido.");
+            // The result must stay valid without this player (winners, ties, minimum players).
+            var remaining = match.MatchPlayers.Where(p => p.UserId != playerId).Select(p => p.UserId).ToList();
+            if (match.Result != null) RequireValidResult(match, remaining);
+            else if (match.WinnerId == playerId || (!match.IsSoloGame && remaining.Count < 2))
+                throw new InvalidOperationException(CorrectResultToo);
 
             // Remove o jogador da partida
             await _matchPlayerRepository.DeleteAsync(matchPlayer, cancellationToken);
             await _matchPlayerRepository.CommitAsync(cancellationToken);
             // A removed player's diary rating stops counting (the entry itself is kept).
             if (_gameRepository != null) await _gameRepository.RecomputeMeepleBoardRatingAsync(match.GameId, cancellationToken);
+        }
+
+        private const string CorrectResultToo = "Para mudar este jogador, corrige também o resultado da partida.";
+
+        /// <summary>The stored explicit result, resolved again for another set of players; refused if it no longer holds.</summary>
+        private static void RequireValidResult(Match match, IEnumerable<Guid> players)
+        {
+            var ids = players.ToList();
+            var selected = match.GameMode == "COMPETITIVE" && match.Result is "Win" or "Draw"
+                ? match.MatchPlayers.Where(p => ids.Contains(p.UserId) && p.Outcome == match.Result).Select(p => p.UserId).ToList()
+                : new List<Guid>();
+            try { MatchOutcomeRules.Resolve(match.GameMode, match.Result!, ids, selected, match.SharedVictoryAllowed == true, match.GameSessionId.HasValue); }
+            catch (ArgumentException) { throw new InvalidOperationException(CorrectResultToo); }
         }
 
         // Same rule as editing or deleting a match: only its known creator; a legacy match without one is never inferred.

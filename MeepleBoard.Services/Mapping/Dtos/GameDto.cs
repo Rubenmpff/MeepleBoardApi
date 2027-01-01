@@ -83,5 +83,21 @@ namespace MeepleBoard.Services.DTOs
         public bool SupportsCampaign { get; set; }
         // ─────────────────────────────────────────────────────────────────────
         public List<string> Categories { get; set; } = new();
+        /// <summary>BGG mechanics, designers and publishers, original English names (translation is suspended).</summary>
+        public List<string> Mechanics { get; set; } = new();
+        public List<string> Designers { get; set; } = new();
+        public List<string> Publishers { get; set; } = new();
+        /// <summary>Raw answers to BGG's «suggested_numplayers» poll (one row per player count, "N+" included).</summary>
+        public List<MeepleBoard.Domain.Entities.BggPlayerVote> PlayerVotes { get; set; } = new();
+        /// <summary>Conclusions with the October rules (≥10 votes; Best strict majority; Best + Recommended &gt; Not); empty = none.</summary>
+        public List<string> BestPlayers { get; set; } = new();
+        public List<string> RecommendedPlayers { get; set; } = new();
+        /// <summary>Votes in the player-count poll; null when the game has not been read from BGG since these data exist.</summary>
+        public int? PlayerPollVotes { get; set; }
+        /// <summary>Carried from the BGG reading to the import (ids kept); not sent to the app.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public MeepleBoard.Domain.Entities.BggLinks? BggLinks { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public MeepleBoard.Domain.Entities.BggOtherPolls? BggOtherPolls { get; set; }
     }
 }

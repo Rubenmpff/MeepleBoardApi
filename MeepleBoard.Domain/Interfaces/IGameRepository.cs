@@ -24,6 +24,9 @@ namespace MeepleBoard.Domain.Interfaces
         // 🔹 Consultas específicas
         Task<Game?> GetByNameAsync(string name, CancellationToken cancellationToken = default);
         Task<Game?> GetGameByBggIdAsync(int bggId, CancellationToken cancellationToken = default);
+
+        /// <summary>The local games with these BGG ids (read only).</summary>
+        Task<IReadOnlyList<Game>> GetByBggIdsAsync(IReadOnlyCollection<int> bggIds, CancellationToken cancellationToken = default);
         Task<bool> ExistsByIdAsync(Guid id, CancellationToken cancellationToken = default);
         Task<bool> ExistsByNameAsync(string name, CancellationToken cancellationToken = default);
         Task<bool> ExistsByBggIdAsync(int bggId, CancellationToken cancellationToken = default);

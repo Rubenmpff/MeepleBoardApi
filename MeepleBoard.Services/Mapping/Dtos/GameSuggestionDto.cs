@@ -7,6 +7,9 @@
     /// </summary>
     public class GameSuggestionDto
     {
+        /// <summary>A shallow copy, so shared (cached) suggestions are never changed in place.</summary>
+        public GameSuggestionDto Copy() => (GameSuggestionDto)MemberwiseClone();
+
         /// <summary>
         /// Id interno (GUID) se existir na base local; caso contrário, null.
         /// </summary>

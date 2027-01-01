@@ -75,7 +75,33 @@ Nenhum valor está versionado. `appsettings.json` tem as chaves vazias. `appsett
 
 A pesquisa de jogos (`/game/suggestions`, `/count`, `/base-search`, `/expansion-suggestions`) usa o catálogo local `GameSearchCatalog` (e os tokens `GameSearchToken`): texto, filtros, ordenação, páginas e total na mesma fonte. Os jogos reais (`Game`) só são criados quando alguém escolhe um (`POST /game/import/{bggId}`), com a ficha completa pela XML API.
 
-**Fallback BGG** (`BggSearchFallback`): só quando o catálogo não tem **nenhum** título para a pesquisa (com 3 ou mais letras), pergunta ao BGG (`/search` e `/thing` para os 40 melhores títulos, 3 pedidos no máximo). Filtros, ordenação, páginas e total aplicam-se a esse conjunto com as mesmas regras do catálogo; nada é importado. Proteções: cache por pesquisa (6 h; «sem jogos» 30 min), uma consulta partilhada por pedidos simultâneos iguais, máximo de 12 consultas novas por minuto e 2 em paralelo para toda a API, tempo-limite próprio de 20 s (cancelar um pedido não desperdiça a consulta), pausa de 60 s após uma falha (uma falha nunca é guardada como «sem jogos»). A App já espera pela pausa na escrita (400–450 ms), cancela pedidos antigos e só pesquisa com 2 ou 3 letras. Desligável com `Bgg:SearchFallback:Enabled=false`.
+**Pesquisa combinada** (`GameService.SearchSuggestionPageAsync`): o catálogo vem primeiro, com ordem, filtros e páginas do SQL. A seguir vêm os jogos locais (`Game`) que o catálogo não encontrou para o texto e, para quem tem sessão e escreve 3 ou mais letras, os jogos da listagem do BGG (`/search`) que o catálogo também não encontrou. A junção é feita pelo ID do BGG; se o mesmo jogo existir em mais de uma fonte, ganha o jogo local. Ter resultados locais nunca impede o BGG de ser consultado. A App carrega 10 de cada vez com o botão «Carregar mais jogos»; não há limite artificial de resultados (`MaxSearchItems` 5000 só protege a memória e é declarado como `truncated`).
+
+Os filtros que precisam de detalhes (jogadores, nota mínima) excluem os jogos do BGG que não os têm, e esse número é declarado em `excludedByFilters`. As ordenações que precisam de detalhes (mais conhecidos, nota BGG) põem esses jogos no fim, declarados em `withoutSortData`. Tipo, relevância, ano e nome aplicam-se à lista inteira. Não se consultam os primeiros N jogos só para filtrar. O `/thing` (20 IDs por pedido) só é pedido para os jogos do BGG da página mostrada e serve apenas para mostrar capa e detalhes.
+
+Como o resultado é exposto, de forma compatível com o APK instalado:
+- `/count` devolve `total`, `external` (`ok`, `unavailable` ou `off`), `excludedByFilters`, `withoutSortData` e `truncated`;
+- as listas devolvem os mesmos dados nos cabeçalhos `X-Search-External`, `X-Search-Excluded-By-Filters`, `X-Search-Without-Sort-Data` e `X-Search-Truncated`.
+
+Pedidos ao BGG (`BggRequestBudget`, singleton partilhado por pesquisa, detalhes e expansões):
+- máximo de 12 pedidos novos por minuto e 2 em simultâneo para toda a API;
+- um único pedido partilhado entre pedidos iguais simultâneos;
+- tempo-limite próprio de 20 s;
+- pausa de 60 s após uma falha; uma falha (incluindo uma página que não é `<items>`) nunca é guardada como «sem jogos»;
+- User-Agent `MeepleBoard/1.0`.
+
+Cache limitada (`SizeLimit` 100 000 jogos):
+- listagem por pesquisa: 6 h («sem jogos» 30 min);
+- detalhes por jogo: 24 h;
+- ligações de expansões: 6 h;
+- conjunto combinado por pesquisa, filtros e ordenação: 2 min;
+- IDs do catálogo por texto: 5 min.
+
+Desligável com `Bgg:SearchFallback:Enabled=false`.
+
+**Expansões de uma partida** (`GET /game/{id}/expansions`): devolve as expansões compatíveis que já estão no MeepleBoard e as que o BGG lista para o jogo base, incluindo jogos locais importados com outra base. As que ainda não foram importadas têm `id` nulo e o seu `bggId`. O cabeçalho `X-Expansions-External` distingue «o BGG não tem expansões» (`ok` com lista vazia) de «o BGG não respondeu» (`unavailable`).
+
+Criar, editar e `PATCH …/expansions` aceitam `expansionBggIds`. Estas expansões são importadas (`ResolveMatchExpansionsAsync`) **antes** de qualquer escrita da partida, para que nenhum pedido externo corra dentro de uma transação SQL. Uma expansão que o BGG não lista para esse jogo é recusada. Se o BGG não responder, nada é gravado e a App pede para tentar de novo.
 
 **Importação do dump** (só administradores, sem ecrã na App; `MeepleBoard/admin/bgg/catalog`):
 
@@ -92,13 +118,26 @@ Regras: uma importação ativa de cada vez; o ficheiro fica na base só até ao 
 
 Verificação local com SQL: `dotnet run --project tools/CatalogImportChecks --no-launch-profile` (cria e apaga uma base descartável no SQL dos DeviceTests).
 
-**Licenciamento BGG por esclarecer antes de uso comercial** (a aprovação de 11/02/2026 cobre a XML API):
-1. O ficheiro de rankings (dump) está coberto por essa aprovação, ou precisa de autorização própria?
-2. Uso comercial (anúncios, subscrição, preço) exige a licença comercial do BGG? Em que condições?
-3. Quanto tempo se pode guardar a cópia local do catálogo e com que frequência deve ser atualizada?
-4. Tokens de pesquisa, normalização de nomes e rankings combinados contam como «modificação» dos dados?
-5. Onde deve aparecer a atribuição nos resultados da pesquisa (catálogo e fallback)?
-6. O token de QA está registado como uso não comercial?
+**Conformidade com o BGG.** A aprovação do token (11/02/2026) não é tratada como autorização para todas as utilizações dos dados. As páginas oficiais (termos da XML API, licença comercial, política de dados) recusam leitura automática (403). Não foram verificadas aqui, e não se contornou essa restrição. Têm de ser lidas por uma pessoa com sessão iniciada no BGG antes de qualquer decisão. Não se faz scraping: só se usam a XML API com token e o dump publicado pelo BGG.
+
+Já feito:
+- pedidos limitados e em cache (ver acima);
+- User-Agent identificado;
+- nada é importado por pesquisar;
+- atribuição «Dados dos jogos do BoardGameGeek» com o logótipo «Powered by BGG» e ligação para o BGG nos resultados da pesquisa, no seletor de jogos da partida, na ficha do jogo (ligação para a página BGG do jogo) e no «Sobre»;
+- a tradução de descrições do BGG está **suspensa** e não existe código para ela.
+
+Perguntas para confirmação oficial do BGG (antes de uso comercial e antes de importar o dump completo):
+1. A aprovação do token cobre cada uso atual: pesquisa ao vivo, guardar a ficha dos jogos escolhidos, sincronização diária, capas e o catálogo local?
+2. O ficheiro de rankings (dump) está coberto por essa aprovação, ou precisa de autorização própria?
+3. Uso comercial (anúncios, subscrição, preço, app paga) exige a licença comercial do BGG? Em que condições e com que custos?
+4. Podem aparecer anúncios ao lado de dados do BGG?
+5. Quanto tempo se pode guardar a cópia local (catálogo e fichas) e com que frequência deve ser atualizada?
+6. Tokens de pesquisa, normalização de nomes, rankings combinados ou uma tradução das descrições contam como «modificação» dos dados? A tradução é permitida?
+7. As capas podem ser mostradas a partir dos servidores do BGG (hotlinking) ou devem ser guardadas? Alguma delas pode ser guardada?
+8. Onde e como deve aparecer a atribuição: em cada lista, em cada ficha, ou basta no «Sobre»? O logótipo atual é o correto?
+9. O token de QA está registado como uso não comercial? É preciso um token próprio para produção?
+10. Os limites de pedidos atuais (12 por minuto, 2 em simultâneo) estão dentro do que o BGG espera?
 
 ## Dados
 

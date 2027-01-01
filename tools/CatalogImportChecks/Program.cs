@@ -133,6 +133,11 @@ try
     Check(await Refuses("already_imported", () => Upload(zipA, "same.zip")), "ficheiro já publicado é recusado (SHA-256)");
     var found = await SearchCount("dragon");
     Check(found > 0, $"pesquisa encontra jogos publicados ({found} para «dragon»)");
+    await using (var scope = provider.CreateAsyncScope())
+    {
+        var ids = await scope.ServiceProvider.GetRequiredService<IGameSearchCatalogRepository>().GetMatchingBggIdsAsync("dragon");
+        Check(ids.Count == found && ids.Distinct().Count() == ids.Count, $"IDs do catálogo para «dragon» coincidem com a contagem ({ids.Count}), sem repetidos — base da junção sem duplicados com o BGG");
+    }
 
     // Enriched details and a game the next dump no longer lists: both must survive.
     var enrichedId = await Scalar<int>("SELECT TOP 1 BggId FROM dbo.GameSearchCatalog ORDER BY BggId");

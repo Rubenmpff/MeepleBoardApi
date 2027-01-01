@@ -65,6 +65,11 @@ namespace MeepleBoard.Services.Interfaces
             string sort = "relevance",
             CancellationToken cancellationToken = default);
 
+        /// <summary>BGG ids of the catalogue's title matches for the query (any filter), so other sources never repeat them.</summary>
+        Task<HashSet<int>> GetMatchingBggIdsAsync(
+            string query,
+            CancellationToken cancellationToken = default);
+
         /// <summary>FILT-TOTAL01: how many results SearchAsync finds for the same term and filters (cached like the pages).</summary>
         Task<int> CountAsync(
             string query,

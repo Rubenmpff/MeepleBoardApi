@@ -297,6 +297,28 @@ public static class DeviceDatabase {
         await db.SaveChangesAsync();
         await SeedGameFriends(db, users, accounts, file);
         await SeedWingspanSheetAndExpansions(db, accounts);
+        await SeedBggCommunityFromSample(db);
+    }
+
+    // Phase 3: the BGG community data (player-count votes, categories, mechanics, designers, publishers) of the games
+    // in the newest local sample (.device-tests/bgg-sample-*.xml, fetched with fetch-bgg-sample.sh; not versioned),
+    // read by the API's own reader and applied to the test games with the same BGG id. No request to BGG here;
+    // without a sample nothing changes (the game page then shows no community block, as for a game not read yet).
+    static async Task SeedBggCommunityFromSample(MeepleBoardDbContext db) {
+        var dir = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".device-tests");
+        var sample = Directory.Exists(dir) ? Directory.GetFiles(dir, "bgg-sample-*.xml").OrderByDescending(f => f).FirstOrDefault() : null;
+        if (sample == null) { Console.WriteLine("BGG sample: none in .device-tests (community data left as is)."); return; }
+        var applied = new List<string>();
+        foreach (var item in System.Xml.Linq.XDocument.Load(sample).Root!.Elements("item")) {
+            if (!int.TryParse(item.Attribute("id")?.Value, out var bggId)) continue;
+            var game = await db.Games.SingleOrDefaultAsync(g => g.BGGId == bggId);
+            if (game == null) continue;
+            var (votes, total, other, links) = global::BGGService.ReadCommunity(item);
+            game.SetBggCommunity(votes, total, other, links);
+            applied.Add($"{game.Name} (melhor com {game.BggBestPlayers}; recomendado com {game.BggRecommendedPlayers})");
+        }
+        await db.SaveChangesAsync();
+        Console.WriteLine($"BGG sample {Path.GetFileName(sample)}: {(applied.Count == 0 ? "no matching test game" : string.Join("; ", applied))}.");
     }
 
     // Game page facts and expansions for Wingspan, reset on every start.
@@ -451,7 +473,11 @@ public class OfflineCatalog(MeepleBoardDbContext db, IMapper mapper) : IBGGServi
     public async Task<List<MeepleBoard.Services.DTOs.GameDto>> GetGamesByIdsAsync(List<string> ids, CancellationToken ct = default) => mapper.Map<List<MeepleBoard.Services.DTOs.GameDto>>(await db.Games.Where(g => ids.Contains(g.BGGId.ToString()!)).ToListAsync(ct));
     public async Task<List<MeepleBoard.Services.DTOs.GameDto>> SearchGamesAsync(string name, CancellationToken ct = default) => mapper.Map<List<MeepleBoard.Services.DTOs.GameDto>>(await db.Games.Where(g => g.Name.Contains(name)).ToListAsync(ct));
     public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> SearchGameSuggestionsAsync(string query, int offset = 0, int limit = 10, CancellationToken ct = default) => Task.FromResult(new List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>());
-    // Offline: BGG never answers here, so the search fallback reports «unavailable» (the catalogue alone answers).
-    public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> SearchSuggestionPoolAsync(string query, int maxCandidates, CancellationToken ct = default) =>
+    // Offline: BGG never answers here, so live lookups report «unavailable» (the catalogue and local games alone answer).
+    public Task<BggSearchListing> SearchListingAsync(string query, int maxItems, CancellationToken ct = default) =>
+        Task.FromException<BggSearchListing>(new HttpRequestException("Offline device test host: no BGG."));
+    public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> GetSuggestionDetailsAsync(IReadOnlyCollection<int> bggIds, CancellationToken ct = default) =>
+        Task.FromException<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>>(new HttpRequestException("Offline device test host: no BGG."));
+    public Task<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>> GetExpansionLinksAsync(int baseGameBggId, CancellationToken ct = default) =>
         Task.FromException<List<MeepleBoard.Services.Mapping.Dtos.GameSuggestionDto>>(new HttpRequestException("Offline device test host: no BGG."));
 }

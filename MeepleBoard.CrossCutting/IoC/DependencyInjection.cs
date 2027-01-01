@@ -255,7 +255,10 @@ namespace MeepleBoard.CrossCutting.IoC
             services.Configure<BggSearchFallbackOptions>(
                 configuration.GetSection(BggSearchFallbackOptions.Section));
             services.AddHttpContextAccessor();
+            services.AddSingleton<BggRequestBudget>();
             services.AddSingleton<BggSearchFallback>();
+            services.AddSingleton<BggGameDetails>();
+            services.AddSingleton<BggExpansionLinks>();
 
             /* =========================================================
                JOBS HANGFIRE
