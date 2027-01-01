@@ -36,7 +36,9 @@ run(spec,async world=>{
  pass('confirmations leave the existing statistics endpoint, personal rating endpoint and SQL journals exactly unchanged');
  let r=await ranking(a,'matches','30days');assert.equal(r.myRow.matches,7);assert.equal(r.myRow.position,1);assert.equal(r.items.length,3);assert.ok(!r.items.some(x=>x.userId===d.id||x.userId===admin.id));
  const fields=['isMe','matches','name','position','results','userId','wins'].sort();r.items.forEach(x=>assert.deepEqual(Object.keys(x).sort(),fields));assert.doesNotMatch(JSON.stringify(r),/PRIVATE|9999|notes|photographs|matchId/);
- assert.equal((await ranking(a,'matches','all')).myRow.matches,8);assert.equal((await ranking(a,'matches','year')).myRow.matches,7);
+ assert.equal((await ranking(a,'matches','all')).myRow.matches,8);// «Este ano» starts on 1 January in Lisbon: the fixture's matches are 3 days old, so early in January they are last year's.
+ const lisbonYear=t=>new Intl.DateTimeFormat('en',{timeZone:'Europe/Lisbon',year:'numeric'}).format(t);
+ assert.equal((await ranking(a,'matches','year')).myRow.matches,lisbonYear(Date.now()-3*864e5)===lisbonYear(Date.now())?7:0);
  const win=await ranking(a,'wins','30days');assert.equal(win.myRow.matches,4);assert.equal(win.myRow.results,3);assert.equal(win.myRow.wins,1);assert.deepEqual(win.items.map(x=>x.position),[1,1,1]);
  pass('quantity includes solo/cooperative; wins only explicit competitive results; unknown/legacy excluded; periods, shared positions and aggregate-only field allowlist');
  const again=await review(a,'win');assert.match(again.matchDate,/Z$/,'review dates are explicitly UTC, never an unspecified local timestamp');await api(a,'POST','/confirmations',{items:[item(again)]});assert.equal((await ranking(a,'matches','all')).myRow.matches,8);
