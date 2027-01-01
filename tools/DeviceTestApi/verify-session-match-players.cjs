@@ -36,7 +36,9 @@ run({ label: 'sessionplayers', ...quartet() }, async world => {
   await send('POST', S + s1.id + '/leave', P, undefined, 204);
   await send('POST', S + s1.id + '/leave', P, undefined, [403, 409]);
   let read = await send('GET', S + s1.id, A);
-  assert.deepEqual(Object.fromEntries(read.players.map(p => [p.userId, status(p)])), { [author]: 'Accepted', [peer]: 'Left', [outsider]: 'Removed', [member]: 'Accepted' });
+  // SESS-COMPAT01: whoever left or was removed comes apart, in formerPlayers; players keeps only statuses 0-2.
+  assert.ok(read.players.every(p => [0, 1, 2].includes(p.status)), 'players carry only the statuses an older app knows');
+  assert.deepEqual(Object.fromEntries([...read.players, ...(read.formerPlayers ?? [])].map(p => [p.userId, status(p)])), { [author]: 'Accepted', [peer]: 'Left', [outsider]: 'Removed', [member]: 'Accepted' });
   await send('GET', S + s1.id, P);
   console.log('PASS a guest leaves (once); the organizer cannot; who left keeps reading the session as history');
   await send('POST', S + s1.id + '/players', A, { userId: peer });

@@ -1,5 +1,6 @@
 using AutoMapper;
 using MeepleBoard.Domain.Entities;
+using MeepleBoard.Domain.Enums;
 using MeepleBoard.Services.DTOs;
 
 namespace MeepleBoard.Services.Mapping.AutoMapper
@@ -111,7 +112,8 @@ namespace MeepleBoard.Services.Mapping.AutoMapper
                 .ForMember(d => d.PlannedGameName, opt => opt.MapFrom(s => s.PlannedGame != null ? s.PlannedGame.Name : null))
                 .ForMember(d => d.PlannedGameImageUrl, opt => opt.MapFrom(s => s.PlannedGame != null && s.PlannedGame.ImageUrl != "" ? s.PlannedGame.ImageUrl : null))
                 .ForMember(d => d.Status, opt => opt.MapFrom(s => s.Status))
-                .ForMember(d => d.Players, opt => opt.MapFrom(s => s.Players))
+                .ForMember(d => d.Players, opt => opt.MapFrom(s => s.Players.Where(p => p.Status != GameSessionInviteStatus.Left && p.Status != GameSessionInviteStatus.Removed)))
+                .ForMember(d => d.FormerPlayers, opt => opt.MapFrom(s => s.Players.Where(p => p.Status == GameSessionInviteStatus.Left || p.Status == GameSessionInviteStatus.Removed)))
                 .ForMember(d => d.Matches, opt => opt.MapFrom(s => s.Matches))
                 .ForMember(d => d.MatchCount, opt => opt.Ignore());
         }
